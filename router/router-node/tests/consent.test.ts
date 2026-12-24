@@ -58,13 +58,13 @@ async function startRouter(env: Record<string, string> = {}): Promise<string> {
   throw new Error(`router did not start:\n${log}`);
 }
 
-async function post(url: string, body: unknown): Promise<{ status: number; body: any }> {
+async function post(url: string, body: unknown): Promise<{ status: number; body: any; headers: Headers }> {
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
   });
-  return { status: res.status, body: await res.json() };
+  return { status: res.status, body: await res.json(), headers: res.headers };
 }
 
 let nextId = 0;
@@ -202,6 +202,21 @@ test('limit used up by this same message: 409', async () => {
   assert.equal((await send(question, 'same')).status, 202);
   const again = await send(question, 'same');
   assert.deepEqual([again.status, again.body.error], [409, 'DUPLICATE_MESSAGE']);
+});
+
+test('a refused sender is told when the window ends', async () => {
+  const period = 3_600;
+  const untilEnd = () => Math.ceil((period * 1_000 - (Date.now() % (period * 1_000))) / 1_000);
+  await register(allowPerWindow(1, period));
+  const question = { sender_type: 'AA', intent: 'inform.test', recipient_did: reader };
+  assert.equal((await send(question)).status, 202);
+  const latest = untilEnd();
+  const refused = await send(question);
+  const earliest = untilEnd();
+  assert.deepEqual([refused.status, refused.body.error], [429, 'RATE_LIMIT_EXCEEDED']);
+  const { retry_after } = refused.body;
+  assert.ok(Number.isInteger(retry_after) && retry_after >= earliest && retry_after <= latest, `${retry_after}`);
+  assert.equal(refused.headers.get('retry-after'), String(retry_after));
 });
 
 test('messages sent at the same moment do not pass the limit together', async () => {

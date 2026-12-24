@@ -242,6 +242,14 @@ function windowStart(periodSeconds: number, now: number): number {
 }
 
 /**
+ * Whole seconds until the rate-limit window that holds `now` ends, when a
+ * refused sender may send again. At least 1.
+ */
+export function secondsUntilWindowEnds(periodSeconds: number, now = Date.now()): number {
+  return Math.ceil((windowStart(periodSeconds, now) + periodSeconds * 1_000 - now) / 1_000);
+}
+
+/**
  * Count messages this sender has already had accepted for this recipient inside
  * the current rate-limit window, for a permission check. A send is counted by
  * `submitMessage`.

@@ -80,7 +80,13 @@ export async function checkSender(did: string): Promise<ThreatCheckResult> {
       return { blocked: false, reason: 'NULLCONE_ERROR' };
     }
 
-    const data = (await response.json()) as NullconeApiResponse;
+    const data = (await response.json()) as NullconeApiResponse | null;
+
+    if (typeof data?.blocked !== 'boolean') {
+      // An answer we cannot read is a failed lookup, not a clean sender.
+      console.warn(`[nullcone] Malformed answer for did=${did}: 'blocked' is not true or false`);
+      return { blocked: false, reason: 'NULLCONE_ERROR' };
+    }
 
     const result: ThreatCheckResult = {
       blocked: data.blocked,

@@ -13,7 +13,8 @@ const feed = createServer((req, res) => {
   res.setHeader('content-type', 'application/json');
   // 'turning' is clean at first; from the second lookup on it is blocked, and that answer comes later.
   const turned = did === 'turning' && asked.length > 1;
-  const answer = JSON.stringify({ did, blocked: turned || did.startsWith('bad') });
+  const malformed: Record<string, unknown> = { 'odd-missing': { did }, 'odd-string': { did, blocked: 'false' }, 'odd-null': null };
+  const answer = JSON.stringify(did in malformed ? malformed[did] : { did, blocked: turned || did.startsWith('bad') });
   setTimeout(() => res.end(answer), turned ? 50 : 0);
 });
 let nullcone: typeof import('../src/services/nullcone');
@@ -48,6 +49,15 @@ test('a failed lookup lets the sender through and is not remembered', async () =
   assert.equal(await isBlocked('broken'), false);
   assert.equal(await isBlocked('broken'), false);
   assert.deepEqual(asked, ['broken', 'broken']);
+});
+
+test('a malformed answer is a failed lookup and is not remembered', async () => {
+  for (const did of ['odd-missing', 'odd-string', 'odd-null']) {
+    asked = [];
+    assert.deepEqual(await nullcone.checkSender(did), { blocked: false, reason: 'NULLCONE_ERROR' });
+    assert.deepEqual(await nullcone.checkSender(did), { blocked: false, reason: 'NULLCONE_ERROR' });
+    assert.deepEqual(asked, [did, did]);
+  }
 });
 
 test('two lookups at once: the later answer replaces the earlier one', async (t) => {

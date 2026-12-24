@@ -182,6 +182,18 @@ Submit a CHI/1.0 message envelope for delivery.
 }
 ```
 
+`429 Too Many Requests` — The sender has used up the recipient's rate limit for this window. Nothing is stored or delivered. `retry_after` (also the `Retry-After` header) is the number of seconds until the window ends:
+```json
+{
+  "error": "RATE_LIMIT_EXCEEDED",
+  "message": "Recipient permits 10 message(s) from you in this window.",
+  "rate_limit": 10,
+  "rate_limit_remaining": 0,
+  "retry_after": 1834,
+  "message_id": "msg_01HZ4K8MNPQ2R3T7UVWXY"
+}
+```
+
 `503 Service Unavailable` — The preferences could not be read; nothing was stored, retry later. When the message could not be stored or counted, the error is `SPACETIMEDB_UNAVAILABLE`; retry with a new `message_id`:
 ```json
 {
