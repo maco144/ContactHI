@@ -38,6 +38,7 @@ ContactHI/
 │   └── src/
 │       ├── client.ts             # ChiClient — main API
 │       ├── envelope.ts           # Create/sign/verify CHI envelopes
+│       ├── uuid.ts               # randomUUID for message_id: Web Crypto, else Node crypto
 │       ├── preferences.ts        # PreferencesManager
 │       ├── did.ts                # DID utilities
 │       ├── types.ts              # All TypeScript types
@@ -174,7 +175,7 @@ database. Smoke-test the real path instead: `POST /v1/send` →
 | `contracts/Cargo.toml` | Contract deps: cosmwasm-std 1.5, cw-storage-plus 1.2 |
 | `router/router-node/package.json` | Router deps: express 4.18, node-fetch 3.3 |
 | `router/router-node/Dockerfile` | Multi-stage Docker build (node:22-alpine) |
-| `sdk/package.json` | SDK deps: @noble/ed25519 2.0, uuid 9.0 |
+| `sdk/package.json` | SDK deps: @noble/ed25519 2.0 (message IDs: `src/uuid.ts`, no package) |
 | `sdk/tsconfig.json` | TypeScript 5 config |
 | `extension/manifest.json` | MV3 manifest — Gmail + all-urls content scripts, HF host perms |
 | `extension/build.mjs` | esbuild bundler (`npm run build` / `watch`) |
@@ -233,7 +234,7 @@ you change consent logic and nothing goes red, the test you need does not exist 
 | `express` | 4.18 | Router HTTP server |
 | `cosmwasm-std` | 1.5 | Rust CosmWasm contract SDK |
 | `cw-storage-plus` | 1.2 | Contract storage abstractions |
-| `uuid` | 9.0 | Message ID generation |
+| `uuid` | 9.0 | Router message ID generation (the SDK uses `sdk/src/uuid.ts`) |
 
 ---
 
