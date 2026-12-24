@@ -8,7 +8,7 @@
  * the canonical JSON of the envelope with the `signature` field omitted.
  */
 
-import { v4 as uuidv4 } from 'uuid'
+import { randomUUID } from './uuid'
 import * as ed from '@noble/ed25519'
 import type {
   ChiEnvelope,
@@ -160,7 +160,7 @@ export function createEnvelope(params: {
 
   const envelope: ChiEnvelope = {
     version: '1.0',
-    message_id: uuidv4(),
+    message_id: randomUUID(),
     sender_did,
     sender_type,
     recipient_did,
