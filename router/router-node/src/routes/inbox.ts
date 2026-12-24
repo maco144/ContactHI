@@ -1,4 +1,5 @@
 import { Router, Request, Response, NextFunction } from 'express';
+import { config } from '../config';
 import { isSenderDid, isSignedBy } from '../middleware/verifySender';
 import { listInbox, markInboxRead, useRequest } from '../services/spacetime';
 
@@ -11,6 +12,8 @@ export const inboxRouter = Router();
 /** How far `created_at` may be from this router's clock, in either direction. */
 const MAX_AGE_MS = 5 * 60_000;
 
+const withoutSlash = (url: string) => url.replace(/\/+$/, '');
+
 function unavailable(res: Response, err: unknown): void {
   console.error('[inbox] SpacetimeDB failed:', err);
   res.status(503).json({
@@ -19,10 +22,16 @@ function unavailable(res: Response, err: unknown): void {
   });
 }
 
+/** The same answer for a message in another inbox: do not tell that it exists. */
+function notFound(res: Response, message_id: string): void {
+  res.status(404).json({ error: 'MESSAGE_NOT_FOUND', message: 'No such message in this inbox.', message_id });
+}
+
 /**
  * Lets a request through once, when the owner of the inbox signed it for this
- * `action` in the last 5 minutes. The action is part of what is signed, so a
- * signed envelope, or a request for the other route, is of no use here.
+ * `action` on this router in the last 5 minutes. Action and router are part of
+ * what is signed, so a signed envelope, a request for the other route, or one
+ * that another router received is of no use here.
  */
 function verifyOwner(action: string) {
   return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
@@ -32,6 +41,9 @@ function verifyOwner(action: string) {
 
     if (body.action !== action) {
       return refuse(400, 'INVALID_ACTION', `action must be "${action}".`);
+    }
+    if (typeof body.router !== 'string' || withoutSlash(body.router) !== withoutSlash(config.endpoint_url)) {
+      return refuse(400, 'WRONG_ROUTER', `router must be this router's URL, ${config.endpoint_url}.`);
     }
     if (!isSenderDid(body.recipient_did)) {
       return refuse(400, 'INVALID_DID',
@@ -61,44 +73,48 @@ function verifyOwner(action: string) {
   };
 }
 
-/** POST /v1/inbox/list: one page of messages, oldest first. */
-inboxRouter.post('/list', verifyOwner('inbox.list'), async (req: Request, res: Response) => {
-  const { recipient_did, unread_only = false, after = '' } = req.body;
-  if (typeof unread_only !== 'boolean' || typeof after !== 'string') {
-    return res.status(400).json({
-      error: 'INVALID_FIELD',
-      message: 'unread_only must be a boolean and after must be a message_id.',
-    });
-  }
+/** Runs before `verifyOwner`, so a malformed request is not used up. */
+function requireField(ok: (body: Record<string, unknown>) => boolean, message: string) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    if (ok(req.body ?? {})) next();
+    else res.status(400).json({ error: 'INVALID_FIELD', message });
+  };
+}
 
-  try {
-    return res.status(200).json(await listInbox(recipient_did, unread_only, after));
-  } catch (err) {
-    return unavailable(res, err);
+/** POST /v1/inbox/list: one page of messages, oldest first. */
+inboxRouter.post(
+  '/list',
+  requireField(
+    ({ unread_only = false, after = '' }) => typeof unread_only === 'boolean' && typeof after === 'string',
+    'unread_only must be a boolean and after must be a message_id.'
+  ),
+  verifyOwner('inbox.list'),
+  async (req: Request, res: Response) => {
+    const { recipient_did, unread_only = false, after = '' } = req.body;
+    try {
+      const page = await listInbox(recipient_did, unread_only, after);
+      return page ? res.status(200).json(page) : notFound(res, after);
+    } catch (err) {
+      return unavailable(res, err);
+    }
   }
-});
+);
 
 /** POST /v1/inbox/read: mark one message read. */
-inboxRouter.post('/read', verifyOwner('inbox.read'), async (req: Request, res: Response) => {
-  const { recipient_did, message_id } = req.body;
-  if (typeof message_id !== 'string' || !message_id) {
-    return res.status(400).json({
-      error: 'MISSING_FIELD',
-      message: 'Required field "message_id" is missing, empty or not a string.',
-    });
-  }
-
-  try {
-    if (!(await markInboxRead(recipient_did, message_id))) {
-      // The same answer for a message in another inbox: do not tell that it exists.
-      return res.status(404).json({
-        error: 'MESSAGE_NOT_FOUND',
-        message: 'No such message in this inbox.',
-        message_id,
-      });
+inboxRouter.post(
+  '/read',
+  requireField(
+    ({ message_id }) => typeof message_id === 'string' && message_id !== '',
+    'message_id is required and must be a string.'
+  ),
+  verifyOwner('inbox.read'),
+  async (req: Request, res: Response) => {
+    const { recipient_did, message_id } = req.body;
+    try {
+      const found = await markInboxRead(recipient_did, message_id);
+      return found ? res.status(200).json({ message_id, read: true }) : notFound(res, message_id);
+    } catch (err) {
+      return unavailable(res, err);
     }
-    return res.status(200).json({ message_id, read: true });
-  } catch (err) {
-    return unavailable(res, err);
   }
-});
+);

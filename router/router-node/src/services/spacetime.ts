@@ -227,12 +227,7 @@ export async function countMessagesInWindow(
  * Called on startup and periodically as a heartbeat.
  */
 export async function registerNode(): Promise<void> {
-  // Build the public endpoint URL from the configured port.
-  // In production, set NODE_ENDPOINT_URL explicitly.
-  const endpointUrl =
-    process.env.NODE_ENDPOINT_URL ?? `http://localhost:${config.port}`;
-
-  await callFunction('register_node', [config.node_id, endpointUrl]);
+  await callFunction('register_node', [config.node_id, config.endpoint_url]);
 }
 
 /**
@@ -267,19 +262,20 @@ export function useRequest(signature: string): Promise<boolean> {
 
 /**
  * One page of a recipient's inbox, oldest first. `after` is the message_id the
- * previous page ended with, or '' for the first page.
+ * previous page ended with, or '' for the first page. Null when this recipient
+ * has no message `after`.
  */
 export async function listInbox(
   recipient_did: string,
   unread_only: boolean,
   after: string
-): Promise<{ messages: InboxEntry[]; has_more: boolean }> {
+): Promise<{ messages: InboxEntry[]; has_more: boolean } | null> {
   // Positional, in the order of `InboxPage` and `AgentInboxEntry` in lib.rs.
-  const [rows, has_more] = await callProcedure<[unknown[][], boolean]>('list_inbox', [
-    recipient_did,
-    unread_only,
-    after,
-  ]);
+  const page = unwrapOption(
+    await callProcedure('list_inbox', [recipient_did, unread_only, after])
+  ) as [unknown[][], boolean] | null;
+  if (!page) return null;
+  const [rows, has_more] = page;
   const messages = rows.map((row) => {
     const [message_id, , sender_did, sender_type, intent, payload_type, payload_json, created_at, read] =
       row as [string, string, string, string, string, string, string, number, boolean];

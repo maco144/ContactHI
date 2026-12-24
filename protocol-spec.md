@@ -732,6 +732,7 @@ A recipient whose DID contains an Ed25519 public key (Section 4.2) reads its own
 ```json
 {
   "action": "inbox.list | inbox.read",
+  "router": "<the URL of the router the request is sent to>",
   "recipient_did": "did:chi:<ed25519-public-key-hex>",
   "created_at": 1788390000000,
   "unread_only": true,
@@ -741,10 +742,10 @@ A recipient whose DID contains an Ed25519 public key (Section 4.2) reads its own
 }
 ```
 
-`unread_only` and `after` are optional and belong to `inbox.list`; `message_id` is required for `inbox.read`. `signature` is made as in Section 6.6, over every other field, with the key in `recipient_did`.
+`unread_only` and `after` are optional and belong to `inbox.list`; `message_id` is required for `inbox.read`. `after` is for paging in one pass: messages are ordered by the sender's `created_at`, so clients find new messages with `unread_only`, not with an old `after`. `signature` is made as in Section 6.6, over every other field, with the key in `recipient_did`.
 
 The router MUST refuse a request that:
-- names another `action` than the route it was sent to (`INVALID_ACTION`);
+- names another `action` than the route it was sent to (`INVALID_ACTION`), or another `router` than itself (`WRONG_ROUTER`);
 - is unsigned, or not signed by the key in `recipient_did` (`SIGNATURE_INVALID`);
 - has a `created_at` more than 5 minutes from the router's clock (`REQUEST_EXPIRED`);
 - was used before, on any router that shares the inbox (`REQUEST_REPLAYED`).
@@ -990,6 +991,7 @@ All error codes are returned as strings in the `error` field of error responses.
 | `CHANNEL_UNAVAILABLE` | 503 | No permitted delivery channel is currently available or reachable. |
 | `ENVELOPE_INVALID` | 400 | The envelope is missing required fields or has malformed values. |
 | `SIGNATURE_INVALID` | 400 | The `signature` field is missing or does not verify against the envelope content and the key in `sender_did`. |
+| `WRONG_ROUTER` | 400 | An inbox request names another router than the one it was sent to. |
 | `REQUEST_EXPIRED` | 400 | An inbox request's `created_at` is more than 5 minutes from the router's clock. |
 | `REQUEST_REPLAYED` | 409 | An inbox request was already used. Sign a new one. |
 | `ENVELOPE_TOO_LARGE` | 413 | The envelope exceeds size limits defined in Section 6.5. |

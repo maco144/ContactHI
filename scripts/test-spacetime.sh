@@ -75,7 +75,7 @@ for who in "$OTHER" "$ROUTER"; do check "only the owner can authorize" 400 "$(po
 echo "== authorized router: send, status"
 check "owner authorizes the router" 200 "$(post "$OWNER" sql "$ADD")"
 export SPACETIMEDB_URL="$STDB" SPACETIMEDB_DB=contacthi SPACETIMEDB_TOKEN="$ROUTER"
-env PORT="$CHI_PORT" CHI_ALLOW_NO_REGISTRY=true REGISTRY_CONTRACT= NULLCONE_URL=http://127.0.0.1:9 \
+env PORT="$CHI_PORT" NODE_ENDPOINT_URL="$CHI" CHI_ALLOW_NO_REGISTRY=true REGISTRY_CONTRACT= NULLCONE_URL=http://127.0.0.1:9 \
   node router/router-node/dist/index.js >"$TMP/router.log" 2>&1 & PIDS+=($!)
 wait_for "$CHI/v1/health"
 new_key "$TMP/sender.pem"
@@ -100,8 +100,8 @@ echo "== inbox"
 new_key "$TMP/reader.pem"
 READER=$(key_did "$TMP/reader.pem")
 inbox() { # list|read, key file, recipient_did, extra fields, created_at → HTTP code, body in $TMP/out
-  sign_envelope "$2" "$(jq -nc --arg a "inbox.$1" --arg did "$3" --argjson at "${5:-$(date +%s%3N)}" --argjson extra "${4:-{\}}" \
-    '{action: $a, recipient_did: $did, created_at: $at} + $extra')" >"$TMP/request"
+  sign_envelope "$2" "$(jq -nc --arg a "inbox.$1" --arg router "$CHI" --arg did "$3" --argjson at "${5:-$(date +%s%3N)}" --argjson extra "${4:-{\}}" \
+    '{action: $a, router: $router, recipient_did: $did, created_at: $at} + $extra')" >"$TMP/request"
   resend "$1"
 }
 resend() { curl -s -o "$TMP/out" -w '%{http_code}' -X POST "$CHI/v1/inbox/$1" -H 'content-type: application/json' -d @"$TMP/request"; }
@@ -112,8 +112,11 @@ check "owner lists"            200 "$(inbox list "$K" "$READER")"
 check "its messages, in order" "in1 in2 in3" "$(ids)"
 check "a whole message"        "\"hi\" inform.test $SENDER false" "$(jq -r '.messages[0] | "\(.payload_json) \(.intent) \(.sender_did) \(.read)"' "$TMP/out")"
 check "repeated list"          409 "$(resend list)"
+check "an old used request"    200 "$(post "$OWNER" sql "INSERT INTO used_requests (signature, used_at) VALUES ('old', 1)")"
 check "the sweep runs"         200 "$(post "$ROUTER" call/expire_messages "[]")"
 check "still refused after it" 409 "$(resend list)"
+post "$OWNER" sql "SELECT signature FROM used_requests" >/dev/null
+check "only the old one is gone" "1 128" "$(jq -r '.[0].rows | "\(length) \(.[0][0] | length)"' "$TMP/out")"
 check "list after in1"         200 "$(inbox list "$K" "$READER" '{"after":"in1"}')"
 check "the rest"               "in2 in3" "$(ids)"
 check "owner marks read"       200 "$(inbox read "$K" "$READER" '{"message_id":"in2"}')"
@@ -124,14 +127,21 @@ check "old request"            400 "$(inbox list "$K" "$READER" '{}' "$(($(date 
 check "signed by another DID"  400 "$(inbox list "$TMP/sender.pem" "$READER")"
 check "another DID lists"      200 "$(inbox list "$TMP/sender.pem" "$SENDER")"
 check "nothing"                "" "$(ids)"
+check "another DID's cursor"   404 "$(inbox list "$TMP/sender.pem" "$SENDER" '{"after":"in1"}')"
 check "another DID marks read" 404 "$(inbox read "$TMP/sender.pem" "$SENDER" '{"message_id":"in1"}')"
 check "still unread"           "200 in1 in3" "$(inbox list "$K" "$READER" '{"unread_only":true}') $(ids)"
 jq -c 'del(.signature)' "$TMP/request" >"$TMP/unsigned"; mv "$TMP/unsigned" "$TMP/request"
 check "unsigned"               400 "$(resend list)"
 # More than a page: straight into the table, because the router limits requests per minute.
-for i in $(seq 100 150); do post "$ROUTER" call/write_agent_inbox "[\"p$i\",\"$SENDER\",\"did:a\",\"AA\",\"inform.x\",\"text/plain\",\"1\",$i]" >/dev/null; done
+for i in $(seq 100 150); do post "$ROUTER" call/write_agent_inbox "[\"p$i\",\"$SENDER\",\"did:a\",\"AA\",\"inform.x\",\"text/plain\",\"1\",7]" >/dev/null; done
 check "first page"             "200 50 true" "$(inbox list "$TMP/sender.pem" "$SENDER") $(jq -r '"\(.messages | length) \(.has_more)"' "$TMP/out")"
-check "last page"              "200 p150 false" "$(inbox list "$TMP/sender.pem" "$SENDER" '{"after":"p149"}') $(ids) $(jq .has_more "$TMP/out")"
+check "same time, by id"       "200 p149 p150 false" "$(inbox list "$TMP/sender.pem" "$SENDER" '{"after":"p148"}') $(ids) $(jq .has_more "$TMP/out")"
+
+big=$(head -c 300000 /dev/zero | tr '\0' x)
+for i in 1 2 3 4 5; do printf '["big%s","did:chi:%064d","did:a","AA","inform.x","%s","1",%s]' $i 1 "$big" $i >"$TMP/big"
+  curl -s -o /dev/null -X POST "$DB/call/write_agent_inbox" -H "authorization: Bearer $ROUTER" -H 'content-type: application/json' -d @"$TMP/big"; done
+post "$ROUTER" call/list_inbox "$(printf '["did:chi:%064d",false,""]' 1)" >/dev/null
+check "a large page is cut"    "4 true" "$(jq -r '.[1][1] | "\(.[0] | length) \(.[1])"' "$TMP/out")"
 
 echo "== table access"
 for t in messages message_threads agent_inbox used_requests preference_cache authorized_routers; do

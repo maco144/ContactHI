@@ -108,7 +108,7 @@ sending. The SDK has called this since it was written; the router did not serve 
 
 ### router/router-node/src/routes/inbox.ts
 `POST /v1/inbox/list` and `/v1/inbox/read` — a recipient reads its own agent inbox. Each request
-is signed by the key in `recipient_did`, at most 5 minutes old, and works once.
+is signed by the key in `recipient_did` for this router, at most 5 minutes old, and works once.
 
 ### router/router-node/src/services/delivery.ts
 Multi-channel delivery orchestration: agent-inbox (SpacetimeDB), push (FCM), SMS (Twilio), email (SMTP), webhook.

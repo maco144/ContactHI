@@ -197,7 +197,7 @@ sender at its ceiling comes back `allowed: false` with `reason:
 worse answer.
 
 `/v1/inbox/*` (`routes/inbox.ts`) takes requests signed by the key in `recipient_did`, with an
-`action` and a `created_at` within 5 minutes. Each works once: the module keeps used signatures
+`action`, the `router` it is meant for (`NODE_ENDPOINT_URL`) and a `created_at` within 5 minutes. Each works once: the module keeps used signatures
 in `used_requests`, because routers are stateless. Only `did:chi:<public key>` recipients can
 read; a `did:chi:cosmos1…` recipient holds no Ed25519 key.
 
@@ -234,7 +234,7 @@ until 2026-09-02, so every `client.checkPermission()` aimed at a router 404'd.
 | `NODE_ID` | `contacthi-node-local` | Must be unique in federation |
 | `REGISTRY_CONTRACT` | — | **Required** — CosmWasm bech32 address. None deployed yet |
 | `CHI_ALLOW_NO_REGISTRY` | `false` | `true` to run unenforced on purpose; without it the node refuses to start when `REGISTRY_CONTRACT` is empty |
-| `NODE_ENDPOINT_URL` | `http://localhost:$PORT` | Advertised in `router_nodes` |
+| `NODE_ENDPOINT_URL` | `http://localhost:$PORT` | Advertised in `router_nodes`; inbox requests must name it, so set the public URL |
 | `COSMOS_RPC` | `https://rpc.cosmos.directory/cosmoshub` | |
 | `SPACETIMEDB_URL` | `http://localhost:3000` | |
 | `SPACETIMEDB_DB` | `contacthi` | |
@@ -338,7 +338,7 @@ Exit 1 on any FAIL. `created_at` is Unix **milliseconds** — an ISO string is a
 - `scripts/test-spacetime.sh` runs the module and the router against a throwaway local
   engine: caller checks on every reducer and procedure, table access, send → status → inbox. Run it when you
   change either side; a new reducer or procedure must be added to its `CALLS` or `PROCEDURES` list or it fails
-- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 32 tests):
+- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 35 tests):
   `consent.test.ts` runs a real router process against a fake chain RPC and a fake SpacetimeDB;
   `send.test.ts` checks sender signatures on `/v1/send` with envelopes from the SDK;
   `inbox.test.ts` checks who may read an inbox

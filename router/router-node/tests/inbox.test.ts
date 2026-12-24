@@ -12,6 +12,7 @@ import { generateKeyPairSync, sign } from 'node:crypto';
 import express from 'express';
 
 const MINUTE = 60_000;
+const ROUTER = 'https://router.example';
 
 let router: Server, database: Server, url: string;
 let calls: string[] = [];
@@ -27,12 +28,12 @@ const listen = (server: Server) =>
 
 const procedures: Record<string, (...args: any[]) => unknown> = {
   use_request: (signature) => !used.has(signature) && !!used.add(signature),
-  list_inbox: (did, unreadOnly) => [
+  list_inbox: (did, unreadOnly, after) => after === 'unknown' ? [1, []] : [0, [
     inbox
       .filter((m) => m.to === did && !(unreadOnly && m.read))
       .map((m) => [m.id, m.to, 'did:chi:a', 'AA', 'inform.x', 'application/json', '{"a":1}', 7, m.read]),
     false,
-  ],
+  ]],
   mark_inbox_read: (did, id) => {
     const message = inbox.find((m) => m.id === id && m.to === did);
     if (message) message.read = true;
@@ -49,6 +50,7 @@ before(async () => {
     res.end(JSON.stringify([0, procedures[name](...JSON.parse(body))]));
   });
   process.env.SPACETIMEDB_URL = await listen(database);
+  process.env.NODE_ENDPOINT_URL = ROUTER;
 
   // Loaded here because config reads the environment on import.
   const { inboxRouter } = await import('../src/routes/inbox');
@@ -68,7 +70,7 @@ function identity() {
   const did = `did:chi:${Buffer.from(publicKey.export({ format: 'jwk' }).x!, 'base64url').toString('hex')}`;
   // A request is flat, so sorting its own keys makes it canonical (spec §6.6).
   const request = (action: string, fields: Record<string, unknown> = {}) => {
-    const body: Record<string, unknown> = { action, recipient_did: did, created_at: Date.now(), ...fields };
+    const body: Record<string, unknown> = { action, router: ROUTER, recipient_did: did, created_at: Date.now(), ...fields };
     const canonical = JSON.stringify(body, Object.keys(body).sort());
     return { ...body, signature: sign(null, Buffer.from(canonical), privateKey).toString('hex') };
   };
@@ -138,7 +140,7 @@ test('unsigned: 400', () =>
   }));
 
 test('changed after signing: 400', () =>
-  refused(400, 'SIGNATURE_INVALID', (action) => ({ ...owner.request(action), message_id: 'm2' })));
+  refused(400, 'SIGNATURE_INVALID', (action) => ({ ...owner.request(action, { message_id: 'm1' }), message_id: 'm2' })));
 
 test('older than 5 minutes, or that far in the future: 400', async () => {
   for (const offset of [-5 * MINUTE - 1000, 5 * MINUTE + 5000]) {
@@ -151,7 +153,7 @@ test('older than 5 minutes, or that far in the future: 400', async () => {
 
 test('created_at missing or not an integer: 400', async () => {
   for (const created_at of [undefined, null, '1788390000000', 1.5]) {
-    await refused(400, 'INVALID_TIMESTAMP', (action) => owner.request(action, { created_at }));
+    await refused(400, 'INVALID_TIMESTAMP', (action) => owner.request(action, { created_at, message_id: 'm1' }));
   }
 });
 
@@ -171,8 +173,32 @@ test('repeated: 409', async () => {
 test('signed for the other route, or for no route: 400', async () => {
   const swap: Record<string, string> = { 'inbox.list': 'inbox.read', 'inbox.read': 'inbox.list' };
   await refused(400, 'INVALID_ACTION', (action) => owner.request(swap[action], { message_id: 'm1' }));
-  await refused(400, 'INVALID_ACTION', () => owner.request('inbox.list', { action: undefined }));
+  await refused(400, 'INVALID_ACTION', () => owner.request('inbox.list', { action: undefined, message_id: 'm1' }));
 });
 
 test('a DID that holds no key: 400', () =>
-  refused(400, 'INVALID_DID', (action) => owner.request(action, { recipient_did: 'did:chi:cosmos1x' })));
+  refused(400, 'INVALID_DID', (action) => owner.request(action, { recipient_did: 'did:chi:cosmos1x', message_id: 'm1' })));
+
+test('signed for another router, or for none: 400', async () => {
+  for (const router of ['https://other.example', undefined, 1]) {
+    await refused(400, 'WRONG_ROUTER', (action) => owner.request(action, { router, message_id: 'm1' }));
+  }
+  assert.equal((await post('list', owner.request('inbox.list', { router: `${ROUTER}/` }))).status, 200);
+});
+
+test('a malformed field: 400, and the request is not used up', async () => {
+  for (const fields of [{ unread_only: 'yes' }, { after: 1 }]) {
+    const res = await post('list', owner.request('inbox.list', fields));
+    assert.deepEqual([res.status, res.body.error], [400, 'INVALID_FIELD']);
+  }
+  for (const message_id of [undefined, '', 1]) {
+    const res = await post('read', owner.request('inbox.read', { message_id }));
+    assert.deepEqual([res.status, res.body.error], [400, 'INVALID_FIELD']);
+  }
+  assert.deepEqual(calls, []);
+});
+
+test('listing after a message that is not in this inbox: 404', async () => {
+  const res = await post('list', owner.request('inbox.list', { after: 'unknown' }));
+  assert.deepEqual([res.status, res.body.error], [404, 'MESSAGE_NOT_FOUND']);
+});

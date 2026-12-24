@@ -1,5 +1,7 @@
 export const config = {
   port: process.env.PORT || 3001,
+  // This router's public URL: advertised to peers, and named in signed inbox requests.
+  endpoint_url: process.env.NODE_ENDPOINT_URL || `http://localhost:${process.env.PORT || 3001}`,
   node_id: process.env.NODE_ID || 'contacthi-node-local',
   cosmos_rpc: process.env.COSMOS_RPC || 'https://rpc.cosmos.directory/cosmoshub',
   registry_contract: process.env.REGISTRY_CONTRACT || '',

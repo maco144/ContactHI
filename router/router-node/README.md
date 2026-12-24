@@ -41,7 +41,7 @@ The server starts on port 3001 by default. `npm test` runs the SDK in `../../sdk
 |---|---|---|
 | `PORT` | `3001` | HTTP port to listen on |
 | `NODE_ID` | `contacthi-node-local` | Unique name for this node in the federation |
-| `NODE_ENDPOINT_URL` | `http://localhost:3001` | Public URL of this node (reported to federation) |
+| `NODE_ENDPOINT_URL` | `http://localhost:3001` | Public URL of this node (reported to federation, and named in signed inbox requests) |
 | `COSMOS_RPC` | `https://rpc.cosmos.directory/cosmoshub` | CosmWasm RPC endpoint |
 | `REGISTRY_CONTRACT` | _(required)_ | Bech32 address of the preference registry contract |
 | `SPACETIMEDB_URL` | `http://localhost:3000` | SpacetimeDB server URL |
@@ -231,9 +231,12 @@ Status values: `pending` | `delivered` | `read` | `responded` | `expired` | `fai
 
 A recipient reads its own agent inbox. This works for a recipient whose DID is `did:chi:` + its Ed25519 public key (spec §4.2): the request is signed with that key, in the same way as an envelope. An account-address DID (`did:chi:cosmos1…`) holds no Ed25519 key, so its inbox cannot be read here.
 
+With a registry configured, `/v1/send` accepts only account-address recipients, so until those can prove ownership too, the inbox is useful only on a node without a registry.
+
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `action` | string | yes | `"inbox.list"` or `"inbox.read"`, matching the route |
+| `router` | string | yes | This router's URL (its `NODE_ENDPOINT_URL`), so that no other router can use the request |
 | `recipient_did` | string | yes | The owner of the inbox |
 | `created_at` | integer | yes | Unix timestamp in milliseconds, at most 5 minutes from the router's clock |
 | `signature` | string | yes | Ed25519 signature over all other fields (spec §6.6) |
@@ -243,6 +246,8 @@ A recipient reads its own agent inbox. This works for a recipient whose DID is `
 
 Each request works once. Two requests with exactly the same fields have the same signature, so the second one is refused.
 
+`after` is for reading several pages in one go. Messages are ordered by the sender's `created_at`, so a new message can sort before one you already have: to look for new mail, list with `unread_only` from the start.
+
 From a checkout of this repo, with a new key (the inbox is empty):
 
 ```bash
@@ -250,7 +255,7 @@ source scripts/sign.sh   # needs openssl 3 and jq
 key=$(mktemp); new_key "$key"
 curl -s https://chi.delivery/v1/inbox/list -H 'content-type: application/json' -d "$(sign_envelope "$key" \
   "$(jq -nc --arg did "$(key_did "$key")" --argjson now "$(date +%s%3N)" \
-    '{action: "inbox.list", recipient_did: $did, created_at: $now}')")"
+    '{action: "inbox.list", router: "https://chi.delivery", recipient_did: $did, created_at: $now}')")"
 # {"messages":[],"has_more":false}
 ```
 
@@ -277,10 +282,11 @@ curl -s https://chi.delivery/v1/inbox/list -H 'content-type: application/json' -
 
 | Status | `error` | When |
 |---|---|---|
-| 400 | `INVALID_ACTION`, `INVALID_DID`, `INVALID_TIMESTAMP`, `INVALID_FIELD`, `MISSING_FIELD` | A field is missing or malformed |
+| 400 | `INVALID_ACTION`, `INVALID_DID`, `INVALID_TIMESTAMP`, `INVALID_FIELD` | A field is missing or malformed |
+| 400 | `WRONG_ROUTER` | `router` is not this router's URL |
 | 400 | `SIGNATURE_INVALID` | Not signed, or not by the key in `recipient_did` |
 | 400 | `REQUEST_EXPIRED` | `created_at` is more than 5 minutes off |
-| 404 | `MESSAGE_NOT_FOUND` | This inbox has no such message |
+| 404 | `MESSAGE_NOT_FOUND` | This inbox has no such message (`message_id` or `after`) |
 | 409 | `REQUEST_REPLAYED` | The request was already used |
 | 503 | `SPACETIMEDB_UNAVAILABLE` | The database did not answer, or runs a module without these procedures. Sign a new request to retry |
 

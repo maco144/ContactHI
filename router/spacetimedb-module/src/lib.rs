@@ -119,11 +119,14 @@ pub struct RouterNode {
 /// In-band delivery target for agent-to-agent messages — the default fallback
 /// channel when no external channel (push/sms/email/webhook) is configured or
 /// succeeds.
-#[spacetimedb::table(name = "agent_inbox", accessor = agent_inbox)]
+#[spacetimedb::table(
+    name = "agent_inbox",
+    accessor = agent_inbox,
+    index(accessor = in_order, btree(columns = [recipient_did, created_at, message_id]))
+)]
 pub struct AgentInboxEntry {
     #[primary_key]
     pub message_id: String,
-    #[index(btree)]
     pub recipient_did: String,
     pub sender_did: String,
     /// Entity Identity code (CA, LM, GN, AA, RB, DR, VH, US, CP, HS) — spec §4.3
@@ -151,8 +154,8 @@ pub struct UsedRequest {
 /// kept at least that long. An hour leaves room for clocks that differ.
 const USED_REQUEST_KEEP_MS: u64 = 60 * 60 * 1_000;
 
-/// One `list_inbox` answer stops at this many entries, or at the entry that
-/// takes the payloads past this many bytes.
+/// One `list_inbox` answer stops at this many entries, or at the entry
+/// that takes the text from senders past this many bytes.
 const INBOX_PAGE_ENTRIES: usize = 50;
 const INBOX_PAGE_BYTES: usize = 1024 * 1024;
 
@@ -566,46 +569,44 @@ pub fn use_request(ctx: &mut ProcedureContext, signature: String) -> Result<bool
 }
 
 /// One page of a recipient's inbox, oldest first. `after` is the message_id the
-/// previous page ended with, or empty for the first page.
+/// previous page ended with, or empty for the first page. `None` means this
+/// recipient has no such message.
 #[spacetimedb::procedure]
 pub fn list_inbox(
     ctx: &mut ProcedureContext,
     recipient_did: String,
     unread_only: bool,
     after: String,
-) -> Result<InboxPage, String> {
+) -> Result<Option<InboxPage>, String> {
     ctx.try_with_tx(|tx| {
         require_router(tx)?;
         let inbox = tx.db.agent_inbox();
-        let start = inbox
-            .message_id()
-            .find(&after)
-            .filter(|e| e.recipient_did == recipient_did)
-            .map(|e| (e.created_at, e.message_id));
+        let after_at = if after.is_empty() {
+            0
+        } else {
+            match inbox.message_id().find(&after) {
+                Some(e) if e.recipient_did == recipient_did => e.created_at,
+                _ => return Ok(None),
+            }
+        };
 
-        // Only the sort keys are collected, so a full inbox does not fill memory.
-        let mut found: Vec<(u64, String)> = inbox
-            .recipient_did()
-            .filter(&recipient_did)
-            .filter(|e| !(unread_only && e.read))
-            .map(|e| (e.created_at, e.message_id))
-            .filter(|key| start.as_ref().map_or(true, |start| key > start))
-            .collect();
-        found.sort();
+        // The index yields entries in order, so only this page is read.
+        let rest_of_that_ms = inbox.in_order().filter((&recipient_did, after_at, &after..));
+        let later = inbox.in_order().filter((&recipient_did, after_at + 1..));
+        let mut found = rest_of_that_ms
+            .chain(later)
+            .filter(|e| e.message_id != after && !(unread_only && e.read))
+            .peekable();
 
         let mut entries = Vec::new();
         let mut bytes = 0;
-        for (_, message_id) in &found {
-            if entries.len() == INBOX_PAGE_ENTRIES || bytes >= INBOX_PAGE_BYTES {
-                break;
-            }
-            if let Some(entry) = inbox.message_id().find(message_id) {
-                bytes += entry.payload_json.len();
-                entries.push(entry);
-            }
+        while entries.len() < INBOX_PAGE_ENTRIES && bytes < INBOX_PAGE_BYTES {
+            let Some(e) = found.next() else { break };
+            bytes += e.message_id.len() + e.intent.len() + e.payload_type.len() + e.payload_json.len();
+            entries.push(e);
         }
-        let has_more = entries.len() < found.len();
-        Ok(InboxPage { entries, has_more })
+        let has_more = found.peek().is_some();
+        Ok(Some(InboxPage { entries, has_more }))
     })
 }
 
