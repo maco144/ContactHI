@@ -1,4 +1,5 @@
 import { config } from '../config';
+import { TtlCache } from './ttlCache';
 
 export interface ThreatCheckResult {
   blocked: boolean;
@@ -15,15 +16,13 @@ interface NullconeApiResponse {
   reported_at?: string;
 }
 
-// TTL cache: 1 minute for blocked, 5 minutes for clean
-interface CacheEntry {
-  result: ThreatCheckResult;
-  expires: number;
-}
+// Any key makes a valid DID, so the number of senders has no natural limit.
+export const MAX_CACHED_SENDERS = 10_000;
 
-const threatCache = new Map<string, CacheEntry>();
-const CLEAN_TTL_MS = 5 * 60 * 1000;   // 5 minutes for clean DIDs
-const BLOCKED_TTL_MS = 60 * 1000;     // 1 minute for blocked DIDs (re-check more often)
+// Two caches because every entry in a TtlCache lives equally long.
+// Blocked senders are re-checked more often.
+const cleanSenders = new TtlCache<ThreatCheckResult>(5 * 60 * 1000, MAX_CACHED_SENDERS);
+const blockedSenders = new TtlCache<ThreatCheckResult>(60 * 1000, MAX_CACHED_SENDERS);
 
 /**
  * Checks whether a sender DID appears on the Nullcone threat feed.
@@ -39,10 +38,8 @@ const BLOCKED_TTL_MS = 60 * 1000;     // 1 minute for blocked DIDs (re-check mor
  */
 export async function checkSender(did: string): Promise<ThreatCheckResult> {
   // Check cache first
-  const cached = threatCache.get(did);
-  if (cached && Date.now() < cached.expires) {
-    return cached.result;
-  }
+  const cached = blockedSenders.get(did) ?? cleanSenders.get(did);
+  if (cached) return cached;
 
   if (!config.nullcone_url || config.nullcone_url.includes('example.com')) {
     // Not configured — skip check
@@ -69,7 +66,7 @@ export async function checkSender(did: string): Promise<ThreatCheckResult> {
       if (response.status === 404) {
         // DID not in the threat database — clean
         const result: ThreatCheckResult = { blocked: false };
-        threatCache.set(did, { result, expires: Date.now() + CLEAN_TTL_MS });
+        cleanSenders.set(did, result);
         return result;
       }
       console.warn(`[nullcone] Non-OK response ${response.status} for did=${did}`);
@@ -85,8 +82,7 @@ export async function checkSender(did: string): Promise<ThreatCheckResult> {
       reported_at: data.reported_at,
     };
 
-    const ttl = data.blocked ? BLOCKED_TTL_MS : CLEAN_TTL_MS;
-    threatCache.set(did, { result, expires: Date.now() + ttl });
+    (data.blocked ? blockedSenders : cleanSenders).set(did, result);
 
     if (data.blocked) {
       console.warn(

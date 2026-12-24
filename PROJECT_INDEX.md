@@ -212,6 +212,7 @@ refuses to start without it. Consent has no setting: the router always enforces 
 | `router/router-node/tests/send.test.ts` | 11 | Sender signature and DID checks on `/v1/send`, with envelopes from the SDK (`npm test`) |
 | `router/router-node/tests/rateLimit.test.ts` | 3 | Which address the per-IP limit counts (`npm test`) |
 | `router/router-node/tests/cache.test.ts` | 2 | `TtlCache` stays at its cap (`npm test`) |
+| `router/router-node/tests/nullcone.test.ts` | 5 | How long and how many threat-feed answers are remembered (`npm test`) |
 
 The consent tests drive a real router process against a fake SpacetimeDB.
 `scripts/test-spacetime.sh` runs the router against a local engine.
