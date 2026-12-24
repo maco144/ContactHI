@@ -201,6 +201,10 @@ denied with `INVALID_RECIPIENT`. `/v1/health` reports `registry.consent_enforcem
 `on-chain` only if the latest permission query succeeded within 5 minutes, else `unverified`
 (`none` without a registry).
 
+Answers are cached for 5 minutes in a `TtlCache` (`services/ttlCache.ts`), which holds a fixed
+number of entries and drops the oldest first. A missing entry means asking the registry again,
+never a grant.
+
 ⚠️ The SDK has called this endpoint since it was written; the router did not serve it
 until 2026-09-02, so every `client.checkPermission()` aimed at a router 404'd.
 
@@ -211,6 +215,7 @@ until 2026-09-02, so every `client.checkPermission()` aimed at a router 404'd.
 - `version` must be `"1.0"`
 - `message_id`, `sender_did`, `recipient_did`, `intent`, `payload`, `payload_type`, `created_at`, `ttl_seconds`, `signature` — all required
 - `sender_did` must be `did:chi:<64 lowercase hex>`; `recipient_did` must start with `"did:"`
+  and have at most 256 characters (`/v1/check-permission` applies the same limit)
 - `sender_type` ∈ Entity Identity codes `{CA, LM, GN, AA, RB, DR, VH, US, CP, HS}` — the on-chain vocabulary (spec §4.3)
 - `intent` format: `^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$`, and the namespace MUST be a registry Intent class (`inform|collect|authorize|escalate|result`) — an intent that cannot match a rule is rejected rather than silently dropped
 - `ttl_seconds`: 1–604800 (7 days)
@@ -332,8 +337,9 @@ Exit 1 on any FAIL. `created_at` is Unix **milliseconds** — an ISO string is a
 - `scripts/test-spacetime.sh` runs the module and the router against a throwaway local
   engine: caller checks on every reducer, table access, send → status. Run it when you
   change either side; a new reducer must be added to its `CALLS` list or it fails
-- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 26 tests):
+- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 31 tests):
   `consent.test.ts` runs a real router process against a fake chain RPC and a fake SpacetimeDB;
   `send.test.ts` checks sender signatures on `/v1/send` with envelopes from the SDK;
-  `rateLimit.test.ts` checks which address the per-IP limit counts
+  `rateLimit.test.ts` checks which address the per-IP limit counts;
+  `cache.test.ts` checks that the registry caches stay at their cap
 - All SDK tests mock CosmWasm and SpacetimeDB HTTP calls (no live chain required)

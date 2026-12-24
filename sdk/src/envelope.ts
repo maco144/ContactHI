@@ -278,6 +278,7 @@ const VALID_INTENT_NAMESPACES = new Set([
 ])
 const INTENT_PATTERN = /^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/
 const MAX_TTL_SECONDS = 604_800 // 7 days
+const MAX_DID_LENGTH = 256
 
 /**
  * Type guard: validate that an unknown value is a structurally valid ChiEnvelope.
@@ -299,6 +300,7 @@ export function validateEnvelope(envelope: unknown): envelope is ChiEnvelope {
   if (typeof msg['recipient_did'] !== 'string' || !msg['recipient_did']) return false
   if (!SENDER_DID_PATTERN.test(msg['sender_did'] as string)) return false
   if (!(msg['recipient_did'] as string).startsWith('did:')) return false
+  if ((msg['recipient_did'] as string).length > MAX_DID_LENGTH) return false
 
   // Sender entity type
   if (!VALID_ENTITY_TYPES.has(msg['sender_type'] as string)) return false
