@@ -2,22 +2,11 @@ import { Router, Request, Response } from 'express';
 import { validateEnvelope, ChiEnvelope } from '../middleware/validate';
 import { verifySender } from '../middleware/verifySender';
 import { checkSender } from '../services/nullcone';
-import { getAck, submitMessage, updateAck } from '../services/spacetime';
+import { submitMessage, SubmitResult, updateAck } from '../services/spacetime';
 import { deliver, Channel } from '../services/delivery';
-import { checkPermissionWithRateLimit } from '../services/rateLimit';
+import { checkPermission } from '../services/preferences';
 
 export const sendRouter = Router();
-
-function refuseDuplicate(res: Response, message_id: string) {
-  console.log(`[send] DUPLICATE message_id=${message_id}`);
-  return res.status(409).json({
-    error: 'DUPLICATE_MESSAGE',
-    message:
-      'This message_id was already used, so this message was not delivered. ' +
-      'GET /v1/status/:message_id has the status of the first one; a new message needs a new message_id.',
-    message_id,
-  });
-}
 
 sendRouter.post('/', validateEnvelope, verifySender, async (req: Request, res: Response) => {
   const envelope = req.body as ChiEnvelope;
@@ -39,11 +28,11 @@ sendRouter.post('/', validateEnvelope, verifySender, async (req: Request, res: R
   // ------------------------------------------------------------------
 
   // ------------------------------------------------------------------
-  // Step 4: The recipient's signed preferences and the rate limit they set
+  // Step 4: The recipient's signed preferences
   // ------------------------------------------------------------------
-  let decision;
+  let permission;
   try {
-    decision = await checkPermissionWithRateLimit(sender_did, sender_type, recipient_did, intent);
+    permission = await checkPermission(sender_did, sender_type, recipient_did, intent);
   } catch (err) {
     console.error('[send] No consent decision:', err);
     return res.status(503).json({
@@ -55,7 +44,6 @@ sendRouter.post('/', validateEnvelope, verifySender, async (req: Request, res: R
   // ------------------------------------------------------------------
   // Step 5: Permission denied
   // ------------------------------------------------------------------
-  const { permission, rate } = decision;
   if (!permission.granted) {
     console.log(
       `[send] DENIED message_id=${message_id} reason=${permission.reason}`
@@ -63,27 +51,6 @@ sendRouter.post('/', validateEnvelope, verifySender, async (req: Request, res: R
     return res.status(403).json({
       error: 'PERMISSION_DENIED',
       reason: permission.reason,
-      message_id,
-    });
-  }
-
-  // ------------------------------------------------------------------
-  // Step 5b: Rate limit declared by the matched rule
-  //
-  // Checked before the message is written, so a refused send leaves no row —
-  // otherwise the refusal would itself count against the sender's next window.
-  // ------------------------------------------------------------------
-  if (!rate.allowed) {
-    // The message that used up the limit may be this one, sent again.
-    if (await getAck(message_id).catch(() => null)) return refuseDuplicate(res, message_id);
-    console.log(
-      `[send] RATE_LIMITED message_id=${message_id} sender=${sender_did} limit=${rate.limit}`
-    );
-    return res.status(429).json({
-      error: 'RATE_LIMIT_EXCEEDED',
-      message: `Recipient permits ${rate.limit} message(s) from you in this window.`,
-      rate_limit: rate.limit,
-      rate_limit_remaining: 0,
       message_id,
     });
   }
@@ -113,14 +80,15 @@ sendRouter.post('/', validateEnvelope, verifySender, async (req: Request, res: R
   }
 
   // ------------------------------------------------------------------
-  // Step 8: Write message to SpacetimeDB
+  // Step 8: Write message to SpacetimeDB, unless it exceeds the rate limit of
+  //         the matched rule. The module decides that in the same transaction.
   // ------------------------------------------------------------------
   // From here on the recipient has one name, however the sender wrote it. The
   // signature is checked already; it covers the DID as the sender wrote it.
   const message: ChiEnvelope = { ...envelope, recipient_did: permission.recipient_did };
-  let isNew: boolean;
+  let result: SubmitResult;
   try {
-    isNew = await submitMessage(message);
+    result = await submitMessage(message, permission.rate_limit);
   } catch (err) {
     console.error('[send] SpacetimeDB submitMessage failed:', err);
     // It may have been recorded all the same (a timeout), and then its
@@ -132,7 +100,28 @@ sendRouter.post('/', validateEnvelope, verifySender, async (req: Request, res: R
     });
   }
 
-  if (!isNew) return refuseDuplicate(res, message_id);
+  if (result === 'duplicate') {
+    console.log(`[send] DUPLICATE message_id=${message_id}`);
+    return res.status(409).json({
+      error: 'DUPLICATE_MESSAGE',
+      message:
+        'This message_id was already used, so this message was not delivered. ' +
+        'GET /v1/status/:message_id has the status of the first one; a new message needs a new message_id.',
+      message_id,
+    });
+  }
+
+  if (result === 'rate_limited') {
+    const limit = permission.rate_limit?.count;
+    console.log(`[send] RATE_LIMITED message_id=${message_id} sender=${sender_did} limit=${limit}`);
+    return res.status(429).json({
+      error: 'RATE_LIMIT_EXCEEDED',
+      message: `Recipient permits ${limit} message(s) from you in this window.`,
+      rate_limit: limit,
+      rate_limit_remaining: 0,
+      message_id,
+    });
+  }
 
   // ------------------------------------------------------------------
   // Step 9: Route to delivery channels

@@ -156,11 +156,9 @@ Router verifies Entity Identity ZK proof
         │
         ▼
 Router reads the recipient's preference record, checks its
-signature, and applies its rules and rate limit
+signature, and applies its rules
         │
         ├─── BLOCK ──► Return PERMISSION_DENIED to sender
-        │
-        ├─── RATE_LIMITED ──► Return RATE_LIMIT_EXCEEDED to sender
         │
         └─── ALLOW (channel list, priority) ──►
                 │
@@ -170,6 +168,11 @@ signature, and applies its rules and rate limit
                 ├─── THREAT ──► Return SENDER_BLOCKLISTED to sender
                 │
                 └─── CLEAN ──►
+                        │
+                        ▼
+                Router records the message, unless that exceeds the rate limit
+                        │
+                        ├─── RATE_LIMITED ──► Return RATE_LIMIT_EXCEEDED to sender
                         │
                         ▼
                 Router selects channel per intent rules
@@ -713,7 +716,7 @@ Routers subscribe to this table to avoid duplicate delivery if a message is subm
 
 ### 7.5 Rate Limit Enforcement
 
-The limit is the `rate_limit` of the matched rule. Routers count the messages they accepted from this sender DID to this canonical recipient DID (Section 4.1) in the current window, so every spelling of a recipient shares one limit. The count is kept in SpacetimeDB and shared by all routers. Windows are fixed, `floor(now / period) * period`. The limit is checked before the message is recorded, so a refused message does not use up the allowance. Messages are counted by the time the router accepted them, never by `created_at`.
+The limit is the `rate_limit` of the matched rule. Routers count the messages they accepted from this sender DID to this canonical recipient DID (Section 4.1) in the current window, so every spelling of a recipient shares one limit. The count is kept in SpacetimeDB and shared by all routers. Windows are fixed, `floor(now / period) * period`. The database checks the limit in the same transaction that records the message, so messages sent at the same moment cannot all pass. A refused message is not recorded and does not use up the allowance. Messages are counted by the time the router accepted them, never by `created_at`.
 
 When a message would exceed a rate limit:
 - Return `RATE_LIMIT_EXCEEDED` immediately.
@@ -884,7 +887,8 @@ All error codes are returned as strings in the `error` field of error responses.
 | `DUPLICATE_MESSAGE` | 409 | The `message_id` was used before. The message is not delivered and the first one keeps its status. |
 | `ENVELOPE_TOO_LARGE` | 413 | The envelope exceeds size limits defined in Section 6.5. |
 | `VERSION_UNSUPPORTED` | 400 | The `chi` field specifies a version this router does not support. |
-| `REGISTRY_UNAVAILABLE` | 503 | The recipient's preferences or the rate-limit count could not be read. Router MUST NOT route without them. |
+| `REGISTRY_UNAVAILABLE` | 503 | The recipient's preferences, or in a permission check the rate-limit count, could not be read. Router MUST NOT route without them. |
+| `SPACETIMEDB_UNAVAILABLE` | 503 | The database did not answer, so the message could not be counted or recorded. It was not delivered; retry with a new `message_id`. |
 | `ROUTER_INTERNAL_ERROR` | 500 | An internal router error occurred. The sender should retry on a different router. |
 
 ---

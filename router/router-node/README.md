@@ -182,7 +182,7 @@ Submit a CHI/1.0 message envelope for delivery.
 }
 ```
 
-`503 Service Unavailable` — The preferences or the rate-limit count could not be read; nothing was stored, retry later:
+`503 Service Unavailable` — The preferences could not be read; nothing was stored, retry later. When the message could not be stored or counted, the error is `SPACETIMEDB_UNAVAILABLE`; retry with a new `message_id`:
 ```json
 {
   "error": "REGISTRY_UNAVAILABLE",

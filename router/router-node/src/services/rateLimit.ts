@@ -11,11 +11,12 @@ export interface RateLimitVerdict {
 }
 
 /**
- * The whole consent decision: the recipient's rules, then the rate limit of the
- * matched rule, counted per sender and canonical recipient DID in the
- * SpacetimeDB `messages` table.
+ * What `/v1/send` would decide now, for `/v1/check-permission`: the recipient's
+ * rules, then the rate limit of the matched rule, counted per sender and canonical
+ * recipient DID in the SpacetimeDB `messages` table.
  *
- * `/v1/send` and `/v1/check-permission` both use this, so they cannot disagree.
+ * `/v1/send` must not use this: between this count and storing the message, others
+ * can be stored. The module counts for it, in the step that stores (`submitMessage`).
  *
  * Throws when the record or the count cannot be read. Without them nobody knows
  * whether the recipient allows the message, so callers refuse with 503.

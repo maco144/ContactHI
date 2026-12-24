@@ -85,7 +85,7 @@ CosmWasm smart contract for on-chain preference registration. **Never deployed a
 
 ### router/router-node/src/routes/send.ts
 `POST /v1/send` — Primary message submission endpoint.
-- Validates CHI envelope and sender signature → checks the recipient's signed preferences and rate limit → checks Nullcone threat feed → delivers via channel → writes ack to SpacetimeDB
+- Validates CHI envelope and sender signature → checks the recipient's signed preferences → checks Nullcone threat feed → stores the message unless it exceeds the rate limit (one step in the module) → delivers via channel → writes ack to SpacetimeDB
 - Returns 202 (delivered/pending/failed), 400 (invalid envelope or signature), 403 (blocked), 409 (repeated message_id), 429 (rate limited), 503 (preferences could not be read)
 
 ### router/router-node/src/services/preferences.ts
@@ -97,11 +97,10 @@ bad signature is refused; a failed lookup throws, and the routes return 503 `REG
 `POST /v1/preferences`: a recipient registers or replaces its signed record. Older records are refused.
 
 ### router/router-node/src/services/rateLimit.ts
-Counts rows in the SpacetimeDB `messages` table against the matched rule's limit.
-`checkPermissionWithRateLimit()` is the single code path shared by `/v1/send` and
-`/v1/check-permission`, so the two cannot drift into disagreeing. The check runs **before**
-the message is recorded, so a refusal does not consume the sender's own allowance. When
-the count fails, the message is refused with 503.
+`checkPermissionWithRateLimit()` answers `/v1/check-permission`: the rules, then a count of the
+SpacetimeDB `messages` rows against the matched rule's limit. `/v1/send` does not use it: the module
+counts in the transaction that stores the message (`submit_message_within_limit`), so messages sent
+at the same moment cannot all pass. Both use the same count (`count_sent` in `lib.rs`) and window.
 
 ### router/router-node/src/routes/checkPermission.ts
 `POST /v1/check-permission` — ask the router whether a send would be accepted, without
@@ -130,7 +129,7 @@ public key in the DID; `verifySender` applies it to `/v1/send` (400 `SIGNATURE_I
 ### router/spacetimedb-module/src/lib.rs
 SpacetimeDB tables: **messages**, **message_threads**, **acks**, **preferences**, **preference_cache** (not used), **router_nodes**,
 **agent_inbox**, **used_requests**, **authorized_routers**. Only `acks` and `router_nodes` are public.
-Reducers: `submit_message`, `update_ack`, `cache_preferences`, `register_node`,
+Reducers: `submit_message`, `submit_message_within_limit`, `update_ack`, `cache_preferences`, `register_node`,
 `write_agent_inbox`, `expire_messages`. Procedures: `count_messages_since`,
 `put_preferences`, `get_preferences`, `use_request`, `list_inbox`, `mark_inbox_read`.
 All of them accept only callers listed in `authorized_routers`.
@@ -207,7 +206,7 @@ refuses to start without it. Consent has no setting: the router always enforces 
 | `sdk/tests/client.test.ts` | 33 | ChiClient — send, checkPermission, waitForAck |
 | `sdk/tests/preferences.test.ts` | 10 | signPreferences, PreferencesManager |
 | `sdk/tests/setup.ts` | — | Jest global setup |
-| `router/router-node/tests/consent.test.ts` | 11 | No record, bad signature, failed lookup, one limit for every spelling, health claims (`npm test`) |
+| `router/router-node/tests/consent.test.ts` | 12 | No record, bad signature, failed lookup, one limit for every spelling, health claims (`npm test`) |
 | `router/router-node/tests/preferences.test.ts` | 11 | Registration (forged, altered, older, malformed) and rule matching (`npm test`) |
 | `router/router-node/tests/send.test.ts` | 15 | Sender signature and DID checks on `/v1/send`, with envelopes from the SDK (`npm test`) |
 | `router/router-node/tests/rateLimit.test.ts` | 3 | Which address the per-IP limit counts (`npm test`) |
