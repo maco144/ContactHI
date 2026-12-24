@@ -1,4 +1,5 @@
-import { Request, Response, NextFunction } from 'express';
+import { Express, Request, Response, NextFunction } from 'express';
+import { config } from '../config';
 
 interface BucketEntry {
   count: number;
@@ -20,16 +21,22 @@ setInterval(() => {
       buckets.delete(key);
     }
   }
-}, CLEANUP_INTERVAL_MS);
+}, CLEANUP_INTERVAL_MS).unref();
 
-export function rateLimitMiddleware(
+/** Limit every route registered on `app` after this call. */
+export function installRateLimit(app: Express): void {
+  // Decides what `req.ip` is: the X-Forwarded-For address when the connection
+  // comes from a trusted proxy, otherwise the address of the connection itself.
+  app.set('trust proxy', config.trusted_proxies);
+  app.use(rateLimitMiddleware);
+}
+
+function rateLimitMiddleware(
   req: Request,
   res: Response,
   next: NextFunction
 ): void {
-  const ip = (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim()
-    ?? req.socket.remoteAddress
-    ?? 'unknown';
+  const ip = req.ip ?? 'unknown';
 
   const now = Date.now();
   const existing = buckets.get(ip);

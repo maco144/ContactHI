@@ -181,7 +181,7 @@ every ungoverned grant is logged, and `/v1/health` reports
 `SPACETIMEDB_TOKEN` (this router's identity token) is required too; the router refuses to
 start without it.
 
-**Optional env vars**: `PORT`, `NODE_ID`, `COSMOS_RPC`, `SPACETIMEDB_URL`, `SPACETIMEDB_DB`, `NULLCONE_URL`, `NODE_ENDPOINT_URL`, `FCM_KEY`, `TWILIO_*`, `SMTP_*`
+**Optional env vars**: `PORT`, `NODE_ID`, `TRUSTED_PROXIES`, `COSMOS_RPC`, `SPACETIMEDB_URL`, `SPACETIMEDB_DB`, `NULLCONE_URL`, `NODE_ENDPOINT_URL`, `FCM_KEY`, `TWILIO_*`, `SMTP_*`
 
 ---
 

@@ -228,6 +228,7 @@ until 2026-09-02, so every `client.checkPermission()` aimed at a router 404'd.
 | `REGISTRY_CONTRACT` | — | **Required** — CosmWasm bech32 address. None deployed yet |
 | `CHI_ALLOW_NO_REGISTRY` | `false` | `true` to run unenforced on purpose; without it the node refuses to start when `REGISTRY_CONTRACT` is empty |
 | `NODE_ENDPOINT_URL` | `http://localhost:$PORT` | Advertised in `router_nodes` |
+| `TRUSTED_PROXIES` | `loopback` | Proxies whose `X-Forwarded-For` is believed by the per-IP limit (addresses or CIDR, comma-separated) |
 | `COSMOS_RPC` | `https://rpc.cosmos.directory/cosmoshub` | |
 | `SPACETIMEDB_URL` | `http://localhost:3000` | |
 | `SPACETIMEDB_DB` | `contacthi` | |
@@ -331,7 +332,8 @@ Exit 1 on any FAIL. `created_at` is Unix **milliseconds** — an ISO string is a
 - `scripts/test-spacetime.sh` runs the module and the router against a throwaway local
   engine: caller checks on every reducer, table access, send → status. Run it when you
   change either side; a new reducer must be added to its `CALLS` list or it fails
-- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 22 tests):
+- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 25 tests):
   `consent.test.ts` runs a real router process against a fake chain RPC and a fake SpacetimeDB;
-  `send.test.ts` checks sender signatures on `/v1/send` with envelopes from the SDK
+  `send.test.ts` checks sender signatures on `/v1/send` with envelopes from the SDK;
+  `rateLimit.test.ts` checks which address the per-IP limit counts
 - All SDK tests mock CosmWasm and SpacetimeDB HTTP calls (no live chain required)
