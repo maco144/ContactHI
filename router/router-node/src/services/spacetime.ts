@@ -2,7 +2,7 @@
  * SpacetimeDB HTTP client for the ContactHI router node.
  *
  * Targets the SpacetimeDB 2.x HTTP API, which is versioned under /v1:
- *   POST /v1/database/{name}/call/{reducer}   body: JSON array of positional args
+ *   POST /v1/database/{name}/call/{function}  body: JSON array of positional args
  *   POST /v1/database/{name}/sql              body: the raw SQL string
  *
  * The SQL endpoint returns an array of statement results, each shaped
@@ -10,6 +10,10 @@
  * rows are POSITIONAL, not keyed, and nullable columns arrive as the tagged
  * values `{ "some": v }` / `{ "none": [] }`. `decodeRows` below turns that back
  * into plain objects.
+ *
+ * Every request carries this router's token. The module accepts calls only from
+ * identities in its `authorized_routers` table, and SQL can read only the
+ * public tables (`acks`, `router_nodes`).
  *
  * Reference: https://spacetimedb.com/docs/http-api
  */
@@ -40,29 +44,29 @@ function baseUrl(): string {
   return `${config.spacetimedb_url}/v1/database/${config.spacetimedb_db}`;
 }
 
-async function callReducer(
-  reducerName: string,
-  args: unknown[]
-): Promise<void> {
+async function post(path: string, contentType: string, body: string): Promise<string> {
   const { default: fetch } = await import('node-fetch');
 
-  const url = `${baseUrl()}/call/${reducerName}`;
-
-  const response = await fetch(url, {
+  const response = await fetch(`${baseUrl()}/${path}`, {
     method: 'POST',
     headers: {
-      'Content-Type': 'application/json',
+      'Content-Type': contentType,
+      Authorization: `Bearer ${config.spacetimedb_token}`,
     },
-    body: JSON.stringify(args),
+    body,
     signal: AbortSignal.timeout(8_000),
   });
 
+  const text = await response.text();
   if (!response.ok) {
-    const text = await response.text();
-    throw new Error(
-      `SpacetimeDB reducer "${reducerName}" failed (HTTP ${response.status}): ${text}`
-    );
+    throw new Error(`SpacetimeDB ${path} failed (HTTP ${response.status}): ${text}`);
   }
+  return text;
+}
+
+/** Call a reducer (empty response) or a procedure (JSON return value). */
+function callFunction(name: string, args: unknown[]): Promise<string> {
+  return post(`call/${name}`, 'application/json', JSON.stringify(args));
 }
 
 interface SqlStatementResult {
@@ -110,25 +114,7 @@ function decodeRows<T>(result: SqlStatementResult | undefined): T[] {
 }
 
 async function querySql<T>(sql: string): Promise<T[]> {
-  const { default: fetch } = await import('node-fetch');
-
-  const url = `${baseUrl()}/sql`;
-
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'text/plain',
-    },
-    body: sql,
-    signal: AbortSignal.timeout(8_000),
-  });
-
-  if (!response.ok) {
-    const text = await response.text();
-    throw new Error(`SpacetimeDB SQL query failed (HTTP ${response.status}): ${text}`);
-  }
-
-  const results = (await response.json()) as SqlStatementResult[];
+  const results = JSON.parse(await post('sql', 'text/plain', sql)) as SqlStatementResult[];
   return decodeRows<T>(results[0]);
 }
 
@@ -145,7 +131,7 @@ export async function submitMessage(message: ChiEnvelope): Promise<void> {
 
   // Positional, in the order declared by the reducer in
   // router/spacetimedb-module/src/lib.rs. Keep the two in step.
-  await callReducer('submit_message', [
+  await callFunction('submit_message', [
     message.message_id,
     message.sender_did,
     message.sender_type,
@@ -171,7 +157,7 @@ export async function updateAck(
   channel?: string,
   error?: string
 ): Promise<void> {
-  await callReducer('update_ack', [
+  await callFunction('update_ack', [
     message_id,
     status,
     option(channel),
@@ -210,14 +196,13 @@ export async function countMessagesInWindow(
   const periodMs = periodSeconds * 1_000;
   const windowStart = Math.floor(Date.now() / periodMs) * periodMs;
 
-  const esc = (v: string) => v.replace(/'/g, "''");
-  const rows = await querySql<{ n: number }>(
-    `SELECT COUNT(*) AS n FROM messages ` +
-      `WHERE sender_did = '${esc(sender_did)}' ` +
-      `AND recipient_did = '${esc(recipient_did)}' ` +
-      `AND created_at >= ${windowStart}`
-  );
-  return Number(rows[0]?.n ?? 0);
+  // `messages` is private, so the module does the counting.
+  // A procedure's Result is positional: `[0, value]` for Ok, `[1, reason]` for Err.
+  const [tag, value] = JSON.parse(
+    await callFunction('count_messages_since', [sender_did, recipient_did, windowStart])
+  ) as [number, unknown];
+  if (tag !== 0) throw new Error(`SpacetimeDB count_messages_since refused: ${value}`);
+  return Number(value);
 }
 
 /**
@@ -230,7 +215,7 @@ export async function registerNode(): Promise<void> {
   const endpointUrl =
     process.env.NODE_ENDPOINT_URL ?? `http://localhost:${config.port}`;
 
-  await callReducer('register_node', [config.node_id, endpointUrl]);
+  await callFunction('register_node', [config.node_id, endpointUrl]);
 }
 
 /**
@@ -238,8 +223,7 @@ export async function registerNode(): Promise<void> {
  * This table is used for agent-to-agent in-band delivery without an
  * external channel (push/sms/email).
  *
- * The agent-inbox table is separate from the messages table and is
- * partitioned by recipient_did so each agent only sees its own inbox.
+ * The agent-inbox table is separate from the messages table, and private.
  */
 export async function writeToAgentInbox(
   recipient_did: string,
@@ -247,7 +231,7 @@ export async function writeToAgentInbox(
 ): Promise<void> {
   // Positional, in the order declared by the reducer in
   // router/spacetimedb-module/src/lib.rs. `read` is set false by the module.
-  await callReducer('write_agent_inbox', [
+  await callFunction('write_agent_inbox', [
     message.message_id,
     recipient_did,
     message.sender_did,
@@ -292,7 +276,7 @@ const EXPIRY_SWEEP_INTERVAL_MS = 5 * 60_000; // every five minutes
  * federation table indefinitely.
  */
 export async function expireMessages(): Promise<void> {
-  await callReducer('expire_messages', []);
+  await callFunction('expire_messages', []);
 }
 
 export function startExpirySweep(): void {

@@ -4,3 +4,6 @@ target/
 *.env
 .env*
 !.env.example
+
+# SpacetimeDB identity tokens
+*router-identity.json

@@ -1,26 +1,45 @@
 //! ContactHI — CHI/1.0 router-node shared state (SpacetimeDB 2.x).
 //!
 //! All router nodes are stateless; the federation's shared state lives here.
-//! Every table is `public` so inboxes and dashboards can hold real-time
-//! subscriptions against them.
+//!
+//! Callers: every reducer and procedure requires the caller's identity to be a
+//! row in `authorized_routers`. Tables holding message, inbox, preference or
+//! authorisation data are private; `acks` and `router_nodes` are `public`.
 //!
 //! Publish:
 //!   spacetime publish contacthi --server http://localhost:3000
 
-use spacetimedb::{ReducerContext, Table};
+use spacetimedb::{Identity, ProcedureContext, ReducerContext, Table};
 
 // ---------------------------------------------------------------------------
 // Table definitions
 // ---------------------------------------------------------------------------
 
+/// Identities allowed to call this module — one per router node.
+///
+/// Managed by the database owner through SQL, which the engine restricts to the
+/// owner. A module cannot look its owner up, and `init` does not run when an
+/// existing database is updated, so there is no reducer for this:
+///
+///   spacetime sql --server local contacthi "INSERT INTO authorized_routers (identity, label) VALUES (0x…, 'node-1')"
+///   spacetime sql --server local contacthi "DELETE FROM authorized_routers WHERE identity = 0x…"
+#[spacetimedb::table(name = "authorized_routers", accessor = authorized_routers)]
+pub struct AuthorizedRouter {
+    #[primary_key]
+    pub identity: Identity,
+    /// Human-readable note, usually the router's NODE_ID
+    pub label: String,
+}
+
 /// Tracks every CHI message through the system.
-#[spacetimedb::table(name = "messages", accessor = messages, public)]
+#[spacetimedb::table(name = "messages", accessor = messages)]
 pub struct Message {
     #[primary_key]
     pub message_id: String,
     pub sender_did: String,
     /// Entity Identity code (CA, LM, GN, AA, RB, DR, VH, US, CP, HS) — spec §4.3
     pub sender_type: String,
+    #[index(btree)]
     pub recipient_did: String,
     /// CHI intent, `class.action` (e.g. "inform.shipping_update") — spec §6.3
     pub intent: String,
@@ -46,7 +65,7 @@ pub struct Message {
 /// destructor and is not const-constructible). Adding a table is additive and
 /// needs no migration; adding the column would have meant destroying the
 /// database. Not worth losing data over a field placement.
-#[spacetimedb::table(name = "message_threads", accessor = message_threads, public)]
+#[spacetimedb::table(name = "message_threads", accessor = message_threads)]
 pub struct MessageThread {
     /// The reply's own message_id
     #[primary_key]
@@ -72,7 +91,7 @@ pub struct Ack {
 }
 
 /// Router-side cache of on-chain recipient preferences (TTL-based invalidation).
-#[spacetimedb::table(name = "preference_cache", accessor = preference_cache, public)]
+#[spacetimedb::table(name = "preference_cache", accessor = preference_cache)]
 pub struct PreferenceCache {
     #[primary_key]
     pub recipient_did: String,
@@ -99,9 +118,8 @@ pub struct RouterNode {
 
 /// In-band delivery target for agent-to-agent messages — the default fallback
 /// channel when no external channel (push/sms/email/webhook) is configured or
-/// succeeds. Partitioned by `recipient_did` so an agent subscribes only to its
-/// own inbox.
-#[spacetimedb::table(name = "agent_inbox", accessor = agent_inbox, public)]
+/// succeeds.
+#[spacetimedb::table(name = "agent_inbox", accessor = agent_inbox)]
 pub struct AgentInboxEntry {
     #[primary_key]
     pub message_id: String,
@@ -129,6 +147,17 @@ fn now_ms(ctx: &ReducerContext) -> u64 {
 }
 
 // ---------------------------------------------------------------------------
+// Helper: caller check — the first line of every reducer and procedure
+// ---------------------------------------------------------------------------
+
+fn require_router(ctx: &ReducerContext) -> Result<(), String> {
+    match ctx.db.authorized_routers().identity().find(ctx.sender()) {
+        Some(_) => Ok(()),
+        None => Err(format!("caller {} is not an authorized router", ctx.sender())),
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Reducers
 // ---------------------------------------------------------------------------
 
@@ -149,7 +178,8 @@ pub fn submit_message(
     expires_at: u64,
     router_node: String,
     reply_to: String,
-) {
+) -> Result<(), String> {
+    require_router(ctx)?;
     let ts = now_ms(ctx);
 
     // Reject messages that have already expired.
@@ -160,7 +190,7 @@ pub fn submit_message(
             expires_at,
             ts
         );
-        return;
+        return Ok(());
     }
 
     // Idempotency: if the message already exists, silently ignore.
@@ -169,7 +199,7 @@ pub fn submit_message(
             "submit_message: duplicate message_id {}, ignoring",
             message_id
         );
-        return;
+        return Ok(());
     }
 
     ctx.db.messages().insert(Message {
@@ -215,6 +245,7 @@ pub fn submit_message(
     }
 
     log::info!("submit_message: accepted message_id={}", message_id);
+    Ok(())
 }
 
 /// Called by a router node when delivery status changes.
@@ -226,12 +257,13 @@ pub fn update_ack(
     status: String,
     channel_used: Option<String>,
     error_code: Option<String>,
-) {
+) -> Result<(), String> {
+    require_router(ctx)?;
     let ts = now_ms(ctx);
 
     let Some(mut ack) = ctx.db.acks().message_id().find(&message_id) else {
         log::warn!("update_ack: unknown message_id={}", message_id);
-        return;
+        return Ok(());
     };
 
     // Validate the requested transition is meaningful.
@@ -244,7 +276,7 @@ pub fn update_ack(
             status,
             message_id
         );
-        return;
+        return Ok(());
     }
 
     // Stamp the appropriate timestamp based on the new status.
@@ -273,6 +305,7 @@ pub fn update_ack(
     ctx.db.acks().message_id().update(ack);
 
     log::info!("update_ack: message_id={} → status={}", message_id, status);
+    Ok(())
 }
 
 /// Called by a router node to cache CosmWasm preference query results.
@@ -284,7 +317,8 @@ pub fn cache_preferences(
     rules_json: String,
     default_policy: String,
     ttl_seconds: u32,
-) {
+) -> Result<(), String> {
+    require_router(ctx)?;
     let ts = now_ms(ctx);
 
     // Validate default_policy
@@ -294,7 +328,7 @@ pub fn cache_preferences(
             default_policy,
             recipient_did
         );
-        return;
+        return Ok(());
     }
 
     let entry = PreferenceCache {
@@ -318,12 +352,14 @@ pub fn cache_preferences(
     }
 
     log::info!("cache_preferences: cached preferences for {}", recipient_did);
+    Ok(())
 }
 
 /// Called by a router node to register itself or send a heartbeat.
 /// Creates the node row on first call, updates last_seen on subsequent calls.
 #[spacetimedb::reducer]
-pub fn register_node(ctx: &ReducerContext, node_id: String, endpoint_url: String) {
+pub fn register_node(ctx: &ReducerContext, node_id: String, endpoint_url: String) -> Result<(), String> {
+    require_router(ctx)?;
     let ts = now_ms(ctx);
 
     if let Some(node) = ctx.db.router_nodes().node_id().find(&node_id) {
@@ -342,6 +378,7 @@ pub fn register_node(ctx: &ReducerContext, node_id: String, endpoint_url: String
         });
         log::info!("register_node: new node registered node_id={}", node_id);
     }
+    Ok(())
 }
 
 /// Called by a router node to deliver a message in-band, without an external
@@ -357,14 +394,15 @@ pub fn write_agent_inbox(
     payload_type: String,
     payload_json: String,
     created_at: u64,
-) {
+) -> Result<(), String> {
+    require_router(ctx)?;
     // Idempotency: redelivery of the same message must not duplicate the entry.
     if ctx.db.agent_inbox().message_id().find(&message_id).is_some() {
         log::info!(
             "write_agent_inbox: duplicate message_id {}, ignoring",
             message_id
         );
-        return;
+        return Ok(());
     }
 
     ctx.db.agent_inbox().insert(AgentInboxEntry {
@@ -384,27 +422,31 @@ pub fn write_agent_inbox(
         message_id,
         recipient_did
     );
+    Ok(())
 }
 
-/// Marks an inbox entry read. Called by the recipient's agent, not by a router.
+/// Marks an inbox entry read, on behalf of the recipient's agent.
 #[spacetimedb::reducer]
-pub fn mark_inbox_read(ctx: &ReducerContext, message_id: String) {
+pub fn mark_inbox_read(ctx: &ReducerContext, message_id: String) -> Result<(), String> {
+    require_router(ctx)?;
     let Some(entry) = ctx.db.agent_inbox().message_id().find(&message_id) else {
         log::warn!("mark_inbox_read: unknown message_id={}", message_id);
-        return;
+        return Ok(());
     };
 
     ctx.db.agent_inbox().message_id().update(AgentInboxEntry {
         read: true,
         ..entry
     });
+    Ok(())
 }
 
 /// Called periodically (e.g. by a scheduled reducer or external cron) to expire
 /// messages whose TTL has elapsed.  Marks their acks as "expired" and cleans
 /// stale preference-cache entries.
 #[spacetimedb::reducer]
-pub fn expire_messages(ctx: &ReducerContext) {
+pub fn expire_messages(ctx: &ReducerContext) -> Result<(), String> {
+    require_router(ctx)?;
     let ts = now_ms(ctx);
     let mut expired_count: u32 = 0;
 
@@ -463,4 +505,34 @@ pub fn expire_messages(ctx: &ReducerContext) {
         evicted_prefs,
         evicted_nodes
     );
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Procedures
+// ---------------------------------------------------------------------------
+
+/// Count messages accepted from one sender to one recipient since `since_ms`.
+/// Lets a router apply a rate limit without read access to `messages`.
+///
+/// Over HTTP a refusal is a 200 with body `[1, "reason"]` (`[0, n]` on success):
+/// unlike a reducer's, a procedure's `Err` is an ordinary return value.
+#[spacetimedb::procedure]
+pub fn count_messages_since(
+    ctx: &mut ProcedureContext,
+    sender_did: String,
+    recipient_did: String,
+    since_ms: u64,
+) -> Result<u64, String> {
+    ctx.try_with_tx(|tx| {
+        require_router(tx)?;
+        let sent = tx
+            .db
+            .messages()
+            .recipient_did()
+            .filter(&recipient_did)
+            .filter(|m| m.sender_did == sender_did && m.created_at >= since_ms)
+            .count();
+        Ok(sent as u64)
+    })
 }

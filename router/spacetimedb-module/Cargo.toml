@@ -8,5 +8,6 @@ description = "ContactHI — CHI/1.0 router-node shared state (SpacetimeDB 2.x)"
 crate-type = ["cdylib"]
 
 [dependencies]
-spacetimedb = "=2.0.4"
+# `unstable` is what gates procedures in 2.0.4 (used by count_messages_since)
+spacetimedb = { version = "=2.0.4", features = ["unstable"] }
 log = "0.4"

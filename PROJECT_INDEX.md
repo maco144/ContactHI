@@ -118,9 +118,11 @@ CHI envelope structural validation (version, DIDs, intent format, TTL, clock ske
 `createEnvelope()`, `signEnvelope()` (Ed25519), `verifyEnvelope()`, `validateEnvelope()`, `isExpired()`.
 
 ### router/spacetimedb-module/src/lib.rs
-SpacetimeDB tables: **messages**, **acks**, **preference_cache**, **router_nodes**, **agent_inbox**.
+SpacetimeDB tables: **messages**, **message_threads**, **acks**, **preference_cache**, **router_nodes**,
+**agent_inbox**, **authorized_routers**. Only `acks` and `router_nodes` are public.
 Reducers: `submit_message`, `update_ack`, `cache_preferences`, `register_node`,
-`write_agent_inbox`, `mark_inbox_read`, `expire_messages`.
+`write_agent_inbox`, `mark_inbox_read`, `expire_messages`. Procedure: `count_messages_since`.
+All of them accept only callers listed in `authorized_routers`.
 
 ⚠️ **Pinned to `spacetimedb = "=2.0.4"`** to match the engine on rising exactly. Do not
 relax to `"2.0"` — that resolves to 2.9.x, which compiles but is a different module ABI.
@@ -170,6 +172,9 @@ registry there are no declared rules to read, so every permission check triviall
 and the node is not consent-first. In that posture delivery is limited to `agent-inbox`,
 every ungoverned grant is logged, and `/v1/health` reports
 `registry.consent_enforcement: "none"`.
+
+`SPACETIMEDB_TOKEN` (this router's identity token) is required too; the router refuses to
+start without it.
 
 **Optional env vars**: `PORT`, `NODE_ID`, `COSMOS_RPC`, `SPACETIMEDB_URL`, `SPACETIMEDB_DB`, `NULLCONE_URL`, `NODE_ENDPOINT_URL`, `FCM_KEY`, `TWILIO_*`, `SMTP_*`
 
@@ -237,8 +242,9 @@ you change consent logic and nothing goes red, the test you need does not exist 
 - Database `contacthi` identity:
   `c2001c46adcb5053e82af22c7fe31358aeeb9c0049902417e0ea42054d24fc21` (first published
   2026-09-01; it had never existed before — see `~/rising-rescue/docs/`).
-- Query it with `curl -X POST --data 'SELECT COUNT(*) AS n FROM t'
+- Query the public tables (`acks`, `router_nodes`) with `curl -X POST --data 'SELECT COUNT(*) AS n FROM t'
   http://127.0.0.1:3000/v1/database/contacthi/sql` — aggregates require a column alias.
+  Private tables need the owner: `spacetime sql --server local contacthi "SELECT …"`.
 
 ---
 
