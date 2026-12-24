@@ -96,8 +96,10 @@ npm run lint           # eslint
 - `did:chi:cosmos1…` holds no public key, so it cannot have a record and is refused. How its owner
   moves to a new address: `protocol-spec.md` §4.5
 - Nothing is cached, so a new record and the edge of a time window count at once
-- 🔴 A record can carry a `webhook_url` that anyone may choose. `deliverWebhook()` must refuse
-  private, loopback and redirect targets before this goes live
+- A record can carry a `webhook_url` that anyone may choose. `deliverWebhook()` resolves the name
+  once, refuses it if any address is not public (`isPublicAddress()`), connects to that checked
+  address with TLS still checking the name, follows no redirect and never reads the answer's body.
+  Every failure before an answer is `WEBHOOK_FAILED` to the sender; the reason is only logged
 
 ### Rule Matching Priority (services/preferences.ts)
 1. Exact `sender_type` + exact `intent`
@@ -320,12 +322,13 @@ Exit 1 on any FAIL. `created_at` is Unix **milliseconds** — an ISO string is a
 - `scripts/test-spacetime.sh` runs the module and the router against a throwaway local
   engine: caller checks on every reducer and procedure, table access, send → status → inbox. Run it when you
   change either side; a new reducer or procedure must be added to its `CALLS` or `PROCEDURES` list or it fails
-- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 60 tests):
+- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 69 tests):
   `consent.test.ts` runs a real router process against a fake SpacetimeDB (`fakeSpacetime.ts`);
   `preferences.test.ts` checks registration and the meaning of every rule;
   `send.test.ts` checks sender signatures on `/v1/send` with envelopes from the SDK;
   `rateLimit.test.ts` checks which address the per-IP limit counts;
   `cache.test.ts` checks that `TtlCache` stays at its cap;
   `nullcone.test.ts` checks how long and how many threat-feed answers are remembered;
-  `inbox.test.ts` checks who may read an inbox
+  `inbox.test.ts` checks who may read an inbox;
+  `webhook.test.ts` checks which webhook addresses are refused (TLS fixture in `tests/fixtures/`)
 - All SDK tests mock the router's HTTP answers

@@ -259,3 +259,17 @@ test('requests with an invalid body count toward the per-IP limit', async () => 
   for (let i = 0; i < 200; i++) await (await fetch(`${router}/v1/send`, invalid)).text();
   assert.equal((await fetch(`${router}/v1/send`, invalid)).status, 429);
 });
+
+test('a webhook to an internal address fails and the next channel is tried, without saying why', async () => {
+  const via = (allowed_channels: string[]): Preferences => ({
+    default_policy: 'block', webhook_url: 'https://127.0.0.1/hook',
+    rules: [{ sender_type: 'AA', intent: 'inform', allowed_channels: allowed_channels as any }],
+  });
+  await register(via(['webhook', 'agent-inbox']));
+  const { send } = await ask(reader);
+  assert.deepEqual([send.status, send.body.status, send.body.channel], [202, 'delivered', 'agent-inbox']);
+
+  await register(via(['webhook']));
+  const only = await ask(reader);
+  assert.deepEqual([only.send.status, only.send.body.status, only.send.body.delivery_error], [202, 'pending', 'WEBHOOK_FAILED']);
+});
