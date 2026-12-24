@@ -41,6 +41,8 @@ const VALID_INTENT_NAMESPACES = new Set([
 ]);
 const VALID_INTENTS = /^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/; // e.g. "inform.shipping_update"
 const MAX_TTL_SECONDS = 7 * 24 * 60 * 60; // 7 days
+/** For recipient_did; a sender_did has one fixed length. Real DIDs stay below 100. */
+export const MAX_DID_LENGTH = 256;
 
 export function validateEnvelope(
   req: Request,
@@ -85,10 +87,11 @@ export function validateEnvelope(
     });
     return;
   }
-  if (typeof body.recipient_did !== 'string' || !body.recipient_did.startsWith('did:')) {
+  const recipient = body.recipient_did!;
+  if (!recipient.startsWith('did:') || recipient.length > MAX_DID_LENGTH) {
     res.status(400).json({
       error: 'INVALID_DID',
-      message: `recipient_did must be a valid DID.`,
+      message: `recipient_did must be a DID of at most ${MAX_DID_LENGTH} characters.`,
     });
     return;
   }

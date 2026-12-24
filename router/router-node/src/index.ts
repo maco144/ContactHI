@@ -6,16 +6,17 @@ import { sendRouter } from './routes/send';
 import { statusRouter } from './routes/status';
 import { checkPermissionRouter } from './routes/checkPermission';
 import { inboxRouter } from './routes/inbox';
-import { rateLimitMiddleware } from './middleware/rateLimit';
+import { installRateLimit } from './middleware/rateLimit';
 import { registerNode, startHeartbeat, startExpirySweep } from './services/spacetime';
 
 const app = express();
 
+// Global rate limit: 200 req/min per IP. Before the body parser, so that
+// requests with an invalid body count too.
+installRateLimit(app);
+
 // Parse JSON bodies up to 1 MB
 app.use(express.json({ limit: '1mb' }));
-
-// Global rate limit: 200 req/min per IP
-app.use(rateLimitMiddleware);
 
 // Routes
 app.use('/v1/health', healthRouter);

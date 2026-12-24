@@ -42,6 +42,7 @@ The server starts on port 3001 by default. `npm test` runs the SDK in `../../sdk
 | `PORT` | `3001` | HTTP port to listen on |
 | `NODE_ID` | `contacthi-node-local` | Unique name for this node in the federation |
 | `NODE_ENDPOINT_URL` | `http://localhost:3001` | Public URL of this node (reported to federation, and named in signed inbox requests) |
+| `TRUSTED_PROXIES` | `loopback` | Reverse proxies whose `X-Forwarded-For` sets the client address for the 200/min limit: comma-separated addresses or CIDR ranges. Set it when the proxy does not connect over loopback, for example through a Docker bridge; otherwise all its clients share one limit. The proxy must overwrite or append to the header |
 | `COSMOS_RPC` | `https://rpc.cosmos.directory/cosmoshub` | CosmWasm RPC endpoint |
 | `REGISTRY_CONTRACT` | _(required)_ | Bech32 address of the preference registry contract |
 | `SPACETIMEDB_URL` | `http://localhost:3000` | SpacetimeDB server URL |
@@ -85,6 +86,7 @@ services:
       SPACETIMEDB_DB: contacthi
       SPACETIMEDB_TOKEN: ${SPACETIMEDB_TOKEN}
       NULLCONE_URL: https://nullcone.example.com
+      # TRUSTED_PROXIES: 172.18.0.1   # your reverse proxy, as the container sees it
 ```
 
 ## API Reference
@@ -120,7 +122,7 @@ Submit a CHI/1.0 message envelope for delivery.
 | `message_id` | string | yes | Globally unique message ID (UUID or ULID recommended) |
 | `sender_did` | string | yes | `did:chi:` + the sender's Ed25519 public key as 64 lowercase hex characters (spec §4.2) |
 | `sender_type` | string | yes | Entity Identity code: `CA`, `LM`, `GN`, `AA`, `RB`, `DR`, `VH`, `US`, `CP`, `HS` (spec §4.3) |
-| `recipient_did` | string | yes | DID of the recipient |
+| `recipient_did` | string | yes | DID of the recipient, at most 256 characters |
 | `intent` | string | yes | `class.action`, where class ∈ `inform`, `collect`, `authorize`, `escalate`, `result` (e.g. `inform.shipping_update`) |
 | `priority` | integer | no | 0–255. Higher = more urgent. Default 128. |
 | `ttl_seconds` | integer | yes | Message time-to-live. Max 604800 (7 days). |

@@ -1,5 +1,8 @@
 export const config = {
   port: process.env.PORT || 3001,
+  // Proxies whose X-Forwarded-For is believed: comma-separated addresses or CIDR
+  // ranges, or `loopback`. Anyone else is counted by their own address.
+  trusted_proxies: process.env.TRUSTED_PROXIES || 'loopback',
   // This router's public URL: advertised to peers, and named in signed inbox requests.
   endpoint_url: process.env.NODE_ENDPOINT_URL || `http://localhost:${process.env.PORT || 3001}`,
   node_id: process.env.NODE_ID || 'contacthi-node-local',

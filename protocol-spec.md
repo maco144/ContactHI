@@ -543,7 +543,7 @@ The sender's ContactHI DID. MUST be `did:chi:` followed by the sender's Ed25519 
 Entity Identity type code. MUST be one of the codes defined in Section 4.3, serialized verbatim (`"AA"`, `"US"`). Case-sensitive. This is the same vocabulary the registry contract stores, so no translation occurs between envelope and rule matching.
 
 #### recipient_did
-The recipient's ContactHI DID. MUST begin with `did:`.
+The recipient's ContactHI DID. MUST begin with `did:` and MUST NOT be longer than 256 characters.
 
 #### intent
 Semantic classification, formatted `class.action` — for example `inform.shipping_update`. The `class` segment MUST be one of the registry's intent classes (Section 6.3); the `action` segment is free-form and carries sender-specific granularity. Pattern: `^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$`.

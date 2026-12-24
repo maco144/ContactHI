@@ -168,6 +168,7 @@ Router node environment variables:
 | `REGISTRY_CONTRACT` | — | **Required** — CosmWasm bech32 address |
 | `CHI_ALLOW_NO_REGISTRY` | `false` | `true` to run with consent enforcement off, on purpose |
 | `NODE_ENDPOINT_URL` | `http://localhost:$PORT` | Advertised to peers in `router_nodes` |
+| `TRUSTED_PROXIES` | `loopback` | Proxies whose `X-Forwarded-For` is believed by the per-IP limit (addresses or CIDR, comma-separated) |
 | `COSMOS_RPC` | `https://rpc.cosmos.directory/cosmoshub` | |
 | `SPACETIMEDB_URL` | `http://localhost:3000` | |
 | `SPACETIMEDB_DB` | `contacthi` | |

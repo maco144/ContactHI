@@ -1,4 +1,5 @@
 import { Router, Request, Response } from 'express';
+import { MAX_DID_LENGTH } from '../middleware/validate';
 import { isSenderDid } from '../middleware/verifySender';
 import { checkPermissionWithRateLimit } from '../services/rateLimit';
 
@@ -39,6 +40,12 @@ checkPermissionRouter.post('/', async (req: Request, res: Response) => {
     return res.status(400).json({
       error: 'INVALID_DID',
       message: 'sender_did must be did:chi:<Ed25519 public key as 64 lowercase hex characters>.',
+    });
+  }
+  if (recipient_did.length > MAX_DID_LENGTH) {
+    return res.status(400).json({
+      error: 'INVALID_DID',
+      message: `recipient_did must be at most ${MAX_DID_LENGTH} characters.`,
     });
   }
 
