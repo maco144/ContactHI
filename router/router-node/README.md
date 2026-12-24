@@ -120,7 +120,7 @@ Submit a CHI/1.0 message envelope for delivery.
 | `message_id` | string | yes | Globally unique message ID (UUID or ULID recommended) |
 | `sender_did` | string | yes | `did:chi:` + the sender's Ed25519 public key as 64 lowercase hex characters (spec §4.2) |
 | `sender_type` | string | yes | Entity Identity code: `CA`, `LM`, `GN`, `AA`, `RB`, `DR`, `VH`, `US`, `CP`, `HS` (spec §4.3) |
-| `recipient_did` | string | yes | DID of the recipient |
+| `recipient_did` | string | yes | DID of the recipient, at most 256 characters |
 | `intent` | string | yes | `class.action`, where class ∈ `inform`, `collect`, `authorize`, `escalate`, `result` (e.g. `inform.shipping_update`) |
 | `priority` | integer | no | 0–255. Higher = more urgent. Default 128. |
 | `ttl_seconds` | integer | yes | Message time-to-live. Max 604800 (7 days). |

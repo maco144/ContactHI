@@ -206,7 +206,8 @@ start without it.
 | `sdk/tests/preferences.test.ts` | 25 | PreferencesManager — register, get, block/unblock |
 | `sdk/tests/setup.ts` | — | Jest global setup |
 | `router/router-node/tests/consent.test.ts` | 12 | Registry outage, denial, malformed recipient, health claims (`npm test`) |
-| `router/router-node/tests/send.test.ts` | 10 | Sender signature on `/v1/send`, with envelopes from the SDK (`npm test`) |
+| `router/router-node/tests/send.test.ts` | 11 | Sender signature and DID checks on `/v1/send`, with envelopes from the SDK (`npm test`) |
+| `router/router-node/tests/cache.test.ts` | 4 | Registry caches stay at their cap; an evicted entry is asked for again (`npm test`) |
 
 The consent tests drive a real router process against a fake chain RPC and SpacetimeDB.
 `scripts/test-spacetime.sh` runs the router against a local engine.
