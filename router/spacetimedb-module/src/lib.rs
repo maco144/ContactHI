@@ -32,14 +32,17 @@ pub struct AuthorizedRouter {
 }
 
 /// Tracks every CHI message through the system.
-#[spacetimedb::table(name = "messages", accessor = messages)]
+#[spacetimedb::table(
+    name = "messages",
+    accessor = messages,
+    index(accessor = by_sender, btree(columns = [recipient_did, sender_did, created_at]))
+)]
 pub struct Message {
     #[primary_key]
     pub message_id: String,
     pub sender_did: String,
     /// Entity Identity code (CA, LM, GN, AA, RB, DR, VH, US, CP, HS) — spec §4.3
     pub sender_type: String,
-    #[index(btree)]
     pub recipient_did: String,
     /// CHI intent, `class.action` (e.g. "inform.shipping_update") — spec §6.3
     pub intent: String,
@@ -212,12 +215,7 @@ const RATE_LIMITED: &str = "rate limit exceeded";
 
 /// Messages accepted from one sender to one recipient since `since_ms`.
 fn count_sent(ctx: &ReducerContext, sender_did: &str, recipient_did: &str, since_ms: u64) -> u64 {
-    ctx.db
-        .messages()
-        .recipient_did()
-        .filter(recipient_did)
-        .filter(|m| m.sender_did == sender_did && m.created_at >= since_ms)
-        .count() as u64
+    ctx.db.messages().by_sender().filter((recipient_did, sender_did, since_ms..)).count() as u64
 }
 
 // ---------------------------------------------------------------------------
@@ -337,11 +335,12 @@ pub fn submit_message_within_limit(
     since_ms: u64,
 ) -> Result<(), String> {
     submit_message(
-        ctx, message_id, sender_did.clone(), sender_type, recipient_did.clone(), intent, priority,
+        ctx, message_id.clone(), sender_did.clone(), sender_type, recipient_did.clone(), intent, priority,
         ttl_seconds, payload_type, created_at, expires_at, router_node, reply_to,
     )?;
     // The count includes this message. An `Err` undoes everything stored above.
     if count_sent(ctx, &sender_did, &recipient_did, since_ms) > max_count {
+        log::info!("submit_message_within_limit: message_id={} refused, limit used up; not stored", message_id);
         return Err(RATE_LIMITED.to_string());
     }
     Ok(())

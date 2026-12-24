@@ -156,11 +156,9 @@ Router verifies Entity Identity ZK proof
         │
         ▼
 Router reads the recipient's preference record, checks its
-signature, and applies its rules and rate limit
+signature, and applies its rules
         │
         ├─── BLOCK ──► Return PERMISSION_DENIED to sender
-        │
-        ├─── RATE_LIMITED ──► Return RATE_LIMIT_EXCEEDED to sender
         │
         └─── ALLOW (channel list, priority) ──►
                 │
@@ -170,6 +168,11 @@ signature, and applies its rules and rate limit
                 ├─── THREAT ──► Return SENDER_BLOCKLISTED to sender
                 │
                 └─── CLEAN ──►
+                        │
+                        ▼
+                Router records the message, unless that exceeds the rate limit
+                        │
+                        ├─── RATE_LIMITED ──► Return RATE_LIMIT_EXCEEDED to sender
                         │
                         ▼
                 Router selects channel per intent rules
@@ -885,6 +888,7 @@ All error codes are returned as strings in the `error` field of error responses.
 | `ENVELOPE_TOO_LARGE` | 413 | The envelope exceeds size limits defined in Section 6.5. |
 | `VERSION_UNSUPPORTED` | 400 | The `chi` field specifies a version this router does not support. |
 | `REGISTRY_UNAVAILABLE` | 503 | The recipient's preferences, or in a permission check the rate-limit count, could not be read. Router MUST NOT route without them. |
+| `SPACETIMEDB_UNAVAILABLE` | 503 | The database did not answer, so the message could not be counted or recorded. It was not delivered; retry with a new `message_id`. |
 | `ROUTER_INTERNAL_ERROR` | 500 | An internal router error occurred. The sender should retry on a different router. |
 
 ---
