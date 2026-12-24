@@ -2,7 +2,7 @@ import { Router, Request, Response } from 'express';
 import { validateEnvelope, ChiEnvelope } from '../middleware/validate';
 import { verifySender } from '../middleware/verifySender';
 import { checkSender } from '../services/nullcone';
-import { submitMessage, SubmitResult, updateAck } from '../services/spacetime';
+import { secondsUntilWindowEnds, submitMessage, SubmitResult, updateAck } from '../services/spacetime';
 import { deliver, Channel } from '../services/delivery';
 import { checkPermission } from '../services/preferences';
 
@@ -112,13 +112,17 @@ sendRouter.post('/', validateEnvelope, verifySender, async (req: Request, res: R
   }
 
   if (result === 'rate_limited') {
-    const limit = permission.rate_limit?.count;
+    // Only a submit with a limit can answer rate_limited.
+    const { count: limit, period_seconds } = permission.rate_limit!;
+    const retryAfter = secondsUntilWindowEnds(period_seconds);
     console.log(`[send] RATE_LIMITED message_id=${message_id} sender=${sender_did} limit=${limit}`);
+    res.setHeader('Retry-After', retryAfter.toString());
     return res.status(429).json({
       error: 'RATE_LIMIT_EXCEEDED',
       message: `Recipient permits ${limit} message(s) from you in this window.`,
       rate_limit: limit,
       rate_limit_remaining: 0,
+      retry_after: retryAfter,
       message_id,
     });
   }
