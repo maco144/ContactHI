@@ -137,26 +137,24 @@
   <pre><code><span class="kw">npm</span> install <span class="str">@contacthi/sdk</span></code></pre>
 
   <h3>Send a CHI message</h3>
-  <pre><code><span class="kw">import</span> { <span class="key">ChiClient</span> } <span class="kw">from</span> <span class="str">'@contacthi/sdk'</span>;
+  <pre><code><span class="kw">import</span> { <span class="key">ChiClient</span>, <span class="key">didFromPrivateKey</span> } <span class="kw">from</span> <span class="str">'@contacthi/sdk'</span>;
 
+<span class="kw">const</span> private_key = process.env.CHI_PRIVATE_KEY;   <span class="cm">// Ed25519, 32 bytes as hex</span>
 <span class="kw">const</span> client = <span class="kw">new</span> <span class="key">ChiClient</span>({
-  routerUrl: <span class="str">'https://chi.delivery'</span>,
-  senderDid: <span class="str">'did:chi:your-agent-did'</span>,
-  entityProof: yourZkProof,   <span class="cm">// from Entity Identity</span>
+  router_url: <span class="str">'https://chi.delivery'</span>,
+  sender_did: <span class="kw">await</span> <span class="key">didFromPrivateKey</span>(private_key),   <span class="cm">// did:chi:&lt;public key&gt;</span>
+  sender_type: <span class="str">'AA'</span>,
+  private_key,                <span class="cm">// signs every message; routers refuse unsigned ones</span>
 });
 
 <span class="kw">const</span> result = <span class="kw">await</span> client.<span class="key">send</span>({
   to: <span class="str">'did:chi:recipient-did'</span>,
   intent: <span class="str">'inform.shipping_update'</span>,          <span class="cm">// class.action — inform|collect|authorize|escalate|result</span>
-  priority: <span class="str">'NORMAL'</span>,
+  content: <span class="str">'Your order has shipped. Tracking: 1Z999AA10123456784'</span>,
   ttl: <span class="key">3600</span>,
-  payload: {
-    subject: <span class="str">'Your order has shipped'</span>,
-    body: <span class="str">'Tracking: 1Z999AA10123456784'</span>,
-  },
 });
 
-<span class="cm">// result.status: 'DELIVERED' | 'BLOCKED' | 'QUEUED' | 'NO_PROFILE'</span>
+<span class="cm">// result.status: 'delivered' | 'pending'</span>
 console.<span class="key">log</span>(result.status);</code></pre>
 
   <h3>Check preferences before sending (manual)</h3>
@@ -196,16 +194,18 @@ console.<span class="key">log</span>(result.status);</code></pre>
 <span class="key">Content-Type</span>: application/json
 
 {
-  <span class="key">"version"</span>: <span class="str">"CHI/1.0"</span>,
-  <span class="key">"sender_did"</span>: <span class="str">"did:chi:agent:abc123"</span>,
-  <span class="key">"recipient_did"</span>: <span class="str">"did:chi:human:xyz789"</span>,
+  <span class="key">"version"</span>: <span class="str">"1.0"</span>,
+  <span class="key">"message_id"</span>: <span class="str">"&lt;uuid-v4&gt;"</span>,
+  <span class="key">"sender_did"</span>: <span class="str">"did:chi:&lt;ed25519-public-key-hex&gt;"</span>,
+  <span class="key">"sender_type"</span>: <span class="str">"AA"</span>,
+  <span class="key">"recipient_did"</span>: <span class="str">"did:chi:&lt;cosmos-address&gt;"</span>,
   <span class="key">"intent"</span>: <span class="str">"inform.shipping_update"</span>,
-  <span class="key">"priority"</span>: <span class="str">"NORMAL"</span>,
-  <span class="key">"ttl"</span>: <span class="key">3600</span>,
-  <span class="key">"payload"</span>: { <span class="key">"subject"</span>: <span class="str">"..."</span>, <span class="key">"body"</span>: <span class="str">"..."</span> },
-  <span class="key">"entity_proof"</span>: <span class="str">"&lt;zk-proof-hex&gt;"</span>,
-  <span class="key">"signature"</span>: <span class="str">"&lt;ed25519-sig-hex&gt;"</span>,
-  <span class="key">"timestamp"</span>: <span class="key">1773370000</span>
+  <span class="key">"priority"</span>: <span class="key">128</span>,
+  <span class="key">"ttl_seconds"</span>: <span class="key">3600</span>,
+  <span class="key">"payload_type"</span>: <span class="str">"text/plain"</span>,
+  <span class="key">"payload"</span>: <span class="str">"Your order has shipped."</span>,
+  <span class="key">"created_at"</span>: <span class="key">1788390000000</span>,
+  <span class="key">"signature"</span>: <span class="str">"&lt;ed25519-signature-hex&gt;"</span>
 }</code></pre>
 </div>
 

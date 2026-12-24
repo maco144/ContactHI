@@ -61,13 +61,14 @@ cd sdk && npm install && npm run build
 ```
 
 ```typescript
-import { ChiClient } from '@contacthi/sdk'
+import { ChiClient, didFromPrivateKey } from '@contacthi/sdk'
 
+const private_key = process.env.CHI_PRIVATE_KEY!   // Ed25519, 32 bytes as hex
 const client = new ChiClient({
   router_url: 'https://router.chi.network',
-  sender_did: 'did:chi:cosmos1...',
+  sender_did: await didFromPrivateKey(private_key),   // did:chi:<public key>
   sender_type: 'AA',                 // autonomous agent
-  private_key: process.env.CHI_PRIVATE_KEY,
+  private_key,
 })
 
 // Always check permission before sending
@@ -125,7 +126,7 @@ RUSTFLAGS='-C link-arg=-s' cargo build --release --target wasm32-unknown-unknown
 
 ### The envelope
 
-Every message is a signed **CHI envelope** — canonical JSON with Ed25519 signatures (`@noble/ed25519`). Keys are sorted alphabetically at all nesting levels and the `signature` field is omitted before signing. Signature verification is optional in CHI/1.0 and becomes mandatory in CHI/1.1.
+Every message is a signed **CHI envelope** — canonical JSON with Ed25519 signatures (`@noble/ed25519`). Keys are sorted alphabetically at all nesting levels and the `signature` field is omitted before signing. The sender's DID is its public key (`did:chi:<64 hex characters>`), and routers refuse an envelope without a valid signature.
 
 ### Rule matching (on-chain)
 
@@ -152,7 +153,7 @@ The router tries delivery channels in the order declared in the recipient's rule
 | `GET` | `/v1/health` | Node health + capabilities |
 | `GET` | `/` | Root info page |
 
-Envelopes are validated for `version` (`"1.0"`), required fields, `did:`-prefixed DIDs, intent format (`namespace.action`), TTL bounds (1–604800s), priority (0–255), and clock skew (rejected if expired or created >5 min in the future).
+Envelopes are validated for `version` (`"1.0"`), required fields, the sender's DID and signature, a `did:`-prefixed recipient, intent format (`namespace.action`), TTL bounds (1–604800s), priority (0–255), and clock skew (rejected if expired or created >5 min in the future).
 
 ---
 
@@ -199,6 +200,9 @@ cd sdk && npm install && npm test && npm run lint
 # Contract
 cd contracts && cargo test
 
+# Router node
+cd router/router-node && npm install && npm test
+
 # Router node + SpacetimeDB module, against a throwaway local engine (2.0.4)
 STDB_BIN=/path/to/spacetimedb-standalone scripts/test-spacetime.sh
 ```
@@ -209,7 +213,7 @@ SDK tests (Jest + ts-jest) mock CosmWasm and SpacetimeDB, so no live chain is re
 
 ## Protocol version
 
-Current: **CHI/1.0 Draft** (2026-03-11). The canonical spec lives in [`protocol-spec.md`](protocol-spec.md) — when in doubt about wire format, error codes, or semantics, that document is authoritative. Planned CHI/1.1: mandatory envelope signatures.
+Current: **CHI/1.0 Draft** (2026-03-11). The canonical spec lives in [`protocol-spec.md`](protocol-spec.md) — when in doubt about wire format, error codes, or semantics, that document is authoritative.
 
 ---
 

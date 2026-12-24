@@ -2,14 +2,15 @@
 # test-spacetime.sh — module + router against a throwaway local SpacetimeDB.
 #
 # Checks that the module validates its caller, that private tables stay private,
-# and that send → status works for an authorized router.
+# and that signed send → status works for an authorized router.
 #
 # Usage: STDB_BIN=/path/to/spacetimedb-standalone scripts/test-spacetime.sh
 #   Engine 2.0.4: the spacetime-*.tar.gz asset of the SpacetimeDB v2.0.4 release.
-#   Needs cargo (wasm32-unknown-unknown), node, curl, jq. Touches no real database.
+#   Needs cargo (wasm32-unknown-unknown), node, curl, jq, openssl 3. Touches no real database.
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source scripts/sign.sh
 
 STDB_BIN="${STDB_BIN:?path to the spacetimedb-standalone 2.0.4 binary}"
 STDB_PORT="${STDB_PORT:-3973}" CHI_PORT="${CHI_PORT:-3974}"
@@ -70,17 +71,23 @@ export SPACETIMEDB_URL="$STDB" SPACETIMEDB_DB=contacthi SPACETIMEDB_TOKEN="$ROUT
 env PORT="$CHI_PORT" CHI_ALLOW_NO_REGISTRY=true REGISTRY_CONTRACT= NULLCONE_URL=http://127.0.0.1:9 \
   node router/router-node/dist/index.js >"$TMP/router.log" 2>&1 & PIDS+=($!)
 wait_for "$CHI/v1/health"
-send() { # message_id → HTTP code
-  curl -s -o /dev/null -w '%{http_code}' -X POST "$CHI/v1/send" -H 'content-type: application/json' -d "$(
-    jq -nc --arg id "$1" --argjson now "$(date +%s%3N)" '{version: "1.0", message_id: $id,
-      sender_did: "did:chi:a", sender_type: "AA", recipient_did: "did:chi:b", intent: "inform.test",
-      payload: "hi", payload_type: "text/plain", created_at: $now, ttl_seconds: 300}')"
+new_key "$TMP/sender.pem"
+SENDER=$(key_did "$TMP/sender.pem")
+send() { # message_id, jq filter applied after signing → HTTP code
+  local envelope
+  envelope=$(jq -nc --arg id "$1" --arg did "$SENDER" --argjson now "$(date +%s%3N)" '{version: "1.0",
+    message_id: $id, sender_did: $did, sender_type: "AA", recipient_did: "did:chi:b", intent: "inform.test",
+    payload: "hi", payload_type: "text/plain", created_at: $now, ttl_seconds: 300}')
+  curl -s -o /dev/null -w '%{http_code}' -X POST "$CHI/v1/send" -H 'content-type: application/json' \
+    -d "$(sign_envelope "$TMP/sender.pem" "$envelope" | jq -c "${2:-.}")"
 }
+check "send, no signature" 400 "$(send t0 'del(.signature)')"
+check "send, altered"      400 "$(send t0 '.payload = "ho"')"
 check "send" 202 "$(send t1)"
 check "status" "delivered agent-inbox" "$(curl -s "$CHI/v1/status/t1" | jq -r '"\(.status) \(.channel_used)"')"
 check "rate-limit count" 1 "$(node -e '
   require("./router/router-node/dist/services/spacetime.js")
-    .countMessagesInWindow("did:chi:a", "did:chi:b", 86400).then(console.log)')"
+    .countMessagesInWindow(process.argv[1], "did:chi:b", 86400).then(console.log)' "$SENDER")"
 
 echo "== table access"
 for t in messages message_threads agent_inbox preference_cache authorized_routers; do
