@@ -181,7 +181,7 @@ every ungoverned grant is logged, and `/v1/health` reports
 `SPACETIMEDB_TOKEN` (this router's identity token) is required too; the router refuses to
 start without it.
 
-**Optional env vars**: `PORT`, `NODE_ID`, `COSMOS_RPC`, `SPACETIMEDB_URL`, `SPACETIMEDB_DB`, `NULLCONE_URL`, `NODE_ENDPOINT_URL`, `FCM_KEY`, `TWILIO_*`, `SMTP_*`
+**Optional env vars**: `PORT`, `NODE_ID`, `TRUSTED_PROXIES`, `COSMOS_RPC`, `SPACETIMEDB_URL`, `SPACETIMEDB_DB`, `NULLCONE_URL`, `NODE_ENDPOINT_URL`, `FCM_KEY`, `TWILIO_*`, `SMTP_*`
 
 ---
 
@@ -205,8 +205,9 @@ start without it.
 | `sdk/tests/client.test.ts` | 31 | ChiClient — send, checkPermission, waitForAck |
 | `sdk/tests/preferences.test.ts` | 25 | PreferencesManager — register, get, block/unblock |
 | `sdk/tests/setup.ts` | — | Jest global setup |
-| `router/router-node/tests/consent.test.ts` | 12 | Registry outage, denial, malformed recipient, health claims (`npm test`) |
+| `router/router-node/tests/consent.test.ts` | 13 | Registry outage, denial, malformed recipient, health claims, invalid bodies are rate-limited (`npm test`) |
 | `router/router-node/tests/send.test.ts` | 10 | Sender signature on `/v1/send`, with envelopes from the SDK (`npm test`) |
+| `router/router-node/tests/rateLimit.test.ts` | 3 | Which address the per-IP limit counts (`npm test`) |
 
 The consent tests drive a real router process against a fake chain RPC and SpacetimeDB.
 `scripts/test-spacetime.sh` runs the router against a local engine.

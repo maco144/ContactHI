@@ -42,6 +42,7 @@ The server starts on port 3001 by default. `npm test` runs the SDK in `../../sdk
 | `PORT` | `3001` | HTTP port to listen on |
 | `NODE_ID` | `contacthi-node-local` | Unique name for this node in the federation |
 | `NODE_ENDPOINT_URL` | `http://localhost:3001` | Public URL of this node (reported to federation) |
+| `TRUSTED_PROXIES` | `loopback` | Reverse proxies whose `X-Forwarded-For` sets the client address for the 200/min limit: comma-separated addresses or CIDR ranges. Set it when the proxy does not connect over loopback, for example through a Docker bridge; otherwise all its clients share one limit. The proxy must overwrite or append to the header |
 | `COSMOS_RPC` | `https://rpc.cosmos.directory/cosmoshub` | CosmWasm RPC endpoint |
 | `REGISTRY_CONTRACT` | _(required)_ | Bech32 address of the preference registry contract |
 | `SPACETIMEDB_URL` | `http://localhost:3000` | SpacetimeDB server URL |
@@ -85,6 +86,7 @@ services:
       SPACETIMEDB_DB: contacthi
       SPACETIMEDB_TOKEN: ${SPACETIMEDB_TOKEN}
       NULLCONE_URL: https://nullcone.example.com
+      # TRUSTED_PROXIES: 172.18.0.1   # your reverse proxy, as the container sees it
 ```
 
 ## API Reference

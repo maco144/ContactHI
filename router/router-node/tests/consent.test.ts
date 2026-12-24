@@ -276,3 +276,10 @@ test('CHI_ALLOW_NO_REGISTRY: still delivers to agent-inbox and says it is unenfo
   assert.deepEqual([send.status, send.body.channel], [202, 'agent-inbox']);
   assert.equal(await enforcement(open), 'none');
 });
+
+test('requests with an invalid body count toward the per-IP limit', async () => {
+  const router = await startRouter({ CHI_ALLOW_NO_REGISTRY: 'true' });
+  const invalid = { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{' };
+  for (let i = 0; i < 200; i++) await (await fetch(`${router}/v1/send`, invalid)).text();
+  assert.equal((await fetch(`${router}/v1/send`, invalid)).status, 429);
+});
