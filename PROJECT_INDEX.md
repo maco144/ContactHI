@@ -86,10 +86,11 @@ CosmWasm smart contract handling on-chain preference registration.
 ### router/router-node/src/routes/send.ts
 `POST /v1/send` — Primary message submission endpoint.
 - Validates CHI envelope → queries preference registry → checks Nullcone threat feed → delivers via channel → writes ack to SpacetimeDB
-- Returns 202 (delivered/pending/failed), 403 (blocked), 429 (rate limited)
+- Returns 202 (delivered/pending/failed), 403 (blocked), 429 (rate limited), 503 (no decision from the registry)
 
 ### router/router-node/src/services/registry.ts
 Queries CosmWasm preference registry to check if sender is allowed to contact recipient.
+Fails closed: no usable answer throws, and the routes return 503 `REGISTRY_UNAVAILABLE`.
 
 ### router/router-node/src/services/rateLimit.ts
 Where declared rate limits are actually enforced. `enforceRateLimit()` counts rows in the
@@ -148,7 +149,7 @@ it in `src/background/service-worker.ts`, and listing it in `PROVIDERS` in
 | `GET` | `/v1/health` | Liveness + capabilities (**not** a dependency check) |
 | `GET` | `/` | Root info page |
 
-⚠️ A 200 from `/v1/health` means the process is up and nothing more — it touches neither
+⚠️ A 200 from `/v1/health` means the process is up and nothing more — it queries neither
 SpacetimeDB nor the registry. Smoke-test the real path instead: `POST /v1/send` →
 `202 delivered` → `GET /v1/status/{id}` → `delivered` with a non-null `channel_used`.
 
@@ -200,8 +201,9 @@ start without it.
 | `sdk/tests/client.test.ts` | 28 | ChiClient — send, checkPermission, waitForAck |
 | `sdk/tests/preferences.test.ts` | 25 | PreferencesManager — register, get, block/unblock |
 | `sdk/tests/setup.ts` | — | Jest global setup |
+| `router/router-node/tests/consent.test.ts` | 9 | Registry outage, denial, malformed recipient, health claims (`npm test`) |
 
-**The router node has no automated tests** — integration is verified manually via curl.
+The router tests drive a real router process against a fake chain RPC and SpacetimeDB.
 
 ⚠️ `cargo test` on zero tests prints `test result: ok`. The contract had no tests at all
 until 2026-09-02 and reported success the whole time — check the count, not the colour.

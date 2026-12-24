@@ -37,11 +37,11 @@ if [ "$(jq -r '.status // empty' <<<"$health" 2>/dev/null)" = ok ]; then
   ok "health 200 (liveness only — the checks below are the real ones)"
   node_in_health=$(jq -r .node_id <<<"$health")
   [ "$node_in_health" = "$CHI_NODE_ID" ] || warn "health reports node_id=$node_in_health, expected $CHI_NODE_ID"
-  if [ "$(jq -r '.registry.consent_enforcement // "enforced"' <<<"$health")" = none ]; then
-    warn "consent NOT enforced — no registry contract; every send is granted (CHI_ALLOW_NO_REGISTRY)"
-  else
-    ok "registry contract $(jq -r .registry.contract <<<"$health")"
-  fi
+  case "$(jq -r '.registry.consent_enforcement' <<<"$health")" in
+    none) warn "consent NOT enforced — no registry contract; every send is granted (CHI_ALLOW_NO_REGISTRY)" ;;
+    on-chain) ok "registry contract $(jq -r .registry.contract <<<"$health") is answering" ;;
+    *) warn "registry contract $(jq -r .registry.contract <<<"$health") has not answered the latest permission query, or none was made yet" ;;
+  esac
 else
   fail "health: ${health:-no response}"
 fi

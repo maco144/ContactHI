@@ -199,6 +199,9 @@ cd sdk && npm install && npm test && npm run lint
 # Contract
 cd contracts && cargo test
 
+# Router node, against a fake chain and database
+cd router/router-node && npm install && npm test
+
 # Router node + SpacetimeDB module, against a throwaway local engine (2.0.4)
 STDB_BIN=/path/to/spacetimedb-standalone scripts/test-spacetime.sh
 ```

@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { config } from '../config';
+import { consentEnforcement } from '../services/registry';
 
 export const healthRouter = Router();
 
@@ -34,7 +35,7 @@ healthRouter.get('/', (_req: Request, res: Response) => {
       contract: config.registry_contract || null,
       // Peers and senders need to know whether this node actually enforces
       // consent before they trust a grant from it.
-      consent_enforcement: config.registry_contract ? 'on-chain' : 'none',
+      consent_enforcement: consentEnforcement(),
     },
     nullcone: {
       url: config.nullcone_url,

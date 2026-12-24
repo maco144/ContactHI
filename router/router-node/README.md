@@ -166,6 +166,14 @@ Submit a CHI/1.0 message envelope for delivery.
 }
 ```
 
+`503 Service Unavailable` — No decision from the preference registry; nothing was stored, retry later:
+```json
+{
+  "error": "REGISTRY_UNAVAILABLE",
+  "message": "Could not query preference registry. Try again shortly."
+}
+```
+
 `403 Forbidden` — Sender is on the Nullcone blocklist:
 ```json
 {
@@ -229,7 +237,8 @@ Node health check and capability advertisement. Used by the router federation fo
   },
   "registry": {
     "cosmos_rpc": "https://rpc.cosmos.directory/cosmoshub",
-    "contract": "cosmos1abc...xyz"
+    "contract": "cosmos1abc...xyz",
+    "consent_enforcement": "on-chain"
   },
   "nullcone": {
     "url": "https://nullcone.example.com"
@@ -242,6 +251,8 @@ Node health check and capability advertisement. Used by the router federation fo
   }
 }
 ```
+
+`consent_enforcement` is `on-chain` while the registry is answering permission queries, `unverified` before the first answer and after a failed query, and `none` when the node runs without a registry (`CHI_ALLOW_NO_REGISTRY=true`).
 
 ## Delivery Channels
 
