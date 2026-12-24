@@ -203,6 +203,7 @@ const NOT_PUBLIC = new BlockList();
 for (const [net, bits] of [
   ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16],
   ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.0.2.0', 24], ['192.88.99.0', 24], ['192.168.0.0', 16],
+  ['192.31.196.0', 24], ['192.52.193.0', 24], ['192.175.48.0', 24],
   ['198.18.0.0', 15], ['198.51.100.0', 24], ['203.0.113.0', 24], ['224.0.0.0', 4], ['240.0.0.0', 4],
 ] as const) NOT_PUBLIC.addSubnet(net, bits, 'ipv4');
 for (const [net, bits] of [['2001::', 23], ['2001:db8::', 32], ['2002::', 16], ['3fff::', 20]] as const) {
@@ -266,8 +267,9 @@ export async function deliverWebhook(
     const url = new URL(webhookUrl);
     if (url.protocol !== 'https:') return failed('NOT_HTTPS');
     const hostname = url.hostname.replace(/^\[(.*)\]$/, '$1');
-    const addresses = isIP(hostname)
-      ? [{ address: hostname, family: isIP(hostname) }]
+    const literal = isIP(hostname);
+    const addresses = literal
+      ? [{ address: hostname, family: literal }]
       : await untilAborted(net.resolve(hostname), signal);
     if (addresses.length === 0) return failed('NO_ADDRESS');
     if (!addresses.every((a) => net.isPublic(a.address))) return failed('NOT_PUBLIC_ADDRESS');
@@ -285,7 +287,7 @@ export async function deliverWebhook(
     });
     const status = await new Promise<number>((resolve, reject) => {
       const req = request({
-        hostname: url.hostname,
+        hostname,
         port: url.port || 443,
         path: url.pathname + url.search,
         method: 'POST',
@@ -295,9 +297,9 @@ export async function deliverWebhook(
           'X-Chi-Message-ID': message.message_id,
           'X-Chi-Version': '1.0',
         },
-        // Connect to the checked address and nowhere else; the name stays for TLS and Host.
+        // Connect to the checked addresses and nowhere else; the name stays for TLS and Host.
         lookup: ((_name: string, options: { all?: boolean }, callback: (...args: unknown[]) => void) =>
-          options.all ? callback(null, [{ address, family }]) : callback(null, address, family)) as never,
+          options.all ? callback(null, addresses) : callback(null, address, family)) as never,
         agent: false,
         ca: net.ca,
         signal,
