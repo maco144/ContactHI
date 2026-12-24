@@ -44,6 +44,12 @@ function baseUrl(): string {
   return `${config.spacetimedb_url}/v1/database/${config.spacetimedb_db}`;
 }
 
+class SpacetimeError extends Error {
+  constructor(path: string, readonly status: number, readonly body: string) {
+    super(`SpacetimeDB ${path} failed (HTTP ${status}): ${body}`);
+  }
+}
+
 async function post(path: string, contentType: string, body: string): Promise<string> {
   const { default: fetch } = await import('node-fetch');
 
@@ -59,7 +65,7 @@ async function post(path: string, contentType: string, body: string): Promise<st
 
   const text = await response.text();
   if (!response.ok) {
-    throw new Error(`SpacetimeDB ${path} failed (HTTP ${response.status}): ${text}`);
+    throw new SpacetimeError(path, response.status, text);
   }
   return text;
 }
@@ -125,26 +131,38 @@ async function querySql<T>(sql: string): Promise<T[]> {
 /**
  * Submit a new CHI message to SpacetimeDB.
  * Calls the `submit_message` reducer which also creates the pending ack.
+ *
+ * Returns false when the message_id was used before: the message must not be
+ * delivered, and the ack belongs to the first one.
  */
-export async function submitMessage(message: ChiEnvelope): Promise<void> {
+export async function submitMessage(message: ChiEnvelope): Promise<boolean> {
   const expiresAt = message.created_at + message.ttl_seconds * 1_000;
 
   // Positional, in the order declared by the reducer in
   // router/spacetimedb-module/src/lib.rs. Keep the two in step.
-  await callFunction('submit_message', [
-    message.message_id,
-    message.sender_did,
-    message.sender_type,
-    message.recipient_did,
-    message.intent,
-    message.priority ?? 128,
-    message.ttl_seconds,
-    message.payload_type,
-    message.created_at,
-    expiresAt,
-    config.node_id,
-    message.reply_to ?? '',
-  ]);
+  try {
+    await callFunction('submit_message', [
+      message.message_id,
+      message.sender_did,
+      message.sender_type,
+      message.recipient_did,
+      message.intent,
+      message.priority ?? 128,
+      message.ttl_seconds,
+      message.payload_type,
+      Date.now(), // not the sender's created_at: countMessagesInWindow counts by this
+      expiresAt,
+      config.node_id,
+      message.reply_to ?? '',
+    ]);
+    return true;
+  } catch (err) {
+    // 530 is a reducer's Err; the text is DUPLICATE_MESSAGE in the module.
+    if (err instanceof SpacetimeError && err.status === 530 && err.body === 'duplicate message_id') {
+      return false;
+    }
+    throw err;
+  }
 }
 
 /**

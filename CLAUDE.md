@@ -159,7 +159,8 @@ the router already writes (through the `count_messages_since` procedure, since t
 table is private). `/v1/send` and `/v1/check-permission` share one code
 path (`checkPermissionWithRateLimit`) so they cannot drift into disagreeing. The
 check runs **before** the message is recorded, so a refusal does not consume the
-sender's own allowance. It **fails open** when SpacetimeDB is unreachable — a
+sender's own allowance. It counts by the time the router accepted the message, never by the
+sender's `created_at`. It **fails open** when SpacetimeDB is unreachable — a
 storage outage must not silently become a total delivery block.
 
 `client.checkPermission()` forks on config: with `cosmos_rpc` **and**
@@ -215,7 +216,10 @@ until 2026-09-02, so every `client.checkPermission()` aimed at a router 404'd.
 - `intent` format: `^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$`, and the namespace MUST be a registry Intent class (`inform|collect|authorize|escalate|result`) — an intent that cannot match a rule is rejected rather than silently dropped
 - `ttl_seconds`: 1–604800 (7 days)
 - `priority`: 0–255
-- Reject if message already expired or `created_at` > 5 minutes in future
+- Reject if message already expired or `created_at` is more than 5 minutes from now, either way
+
+A `message_id` works once: `submit_message` answers `Err` for a repeated one, and the router
+returns 409 `DUPLICATE_MESSAGE` without delivering or touching the first ack.
 
 ---
 
@@ -331,7 +335,7 @@ Exit 1 on any FAIL. `created_at` is Unix **milliseconds** — an ISO string is a
 - `scripts/test-spacetime.sh` runs the module and the router against a throwaway local
   engine: caller checks on every reducer, table access, send → status. Run it when you
   change either side; a new reducer must be added to its `CALLS` list or it fails
-- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 22 tests):
+- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 25 tests):
   `consent.test.ts` runs a real router process against a fake chain RPC and a fake SpacetimeDB;
   `send.test.ts` checks sender signatures on `/v1/send` with envelopes from the SDK
 - All SDK tests mock CosmWasm and SpacetimeDB HTTP calls (no live chain required)

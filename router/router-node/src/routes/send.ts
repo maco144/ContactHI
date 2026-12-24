@@ -108,8 +108,9 @@ sendRouter.post('/', validateEnvelope, verifySender, async (req: Request, res: R
   // ------------------------------------------------------------------
   // Step 8: Write message to SpacetimeDB
   // ------------------------------------------------------------------
+  let isNew: boolean;
   try {
-    await submitMessage(envelope);
+    isNew = await submitMessage(envelope);
   } catch (err) {
     console.error('[send] SpacetimeDB submitMessage failed:', err);
     // Return 202 anyway — message is not lost, just not acked yet.
@@ -117,6 +118,17 @@ sendRouter.post('/', validateEnvelope, verifySender, async (req: Request, res: R
     return res.status(503).json({
       error: 'SPACETIMEDB_UNAVAILABLE',
       message: 'Message accepted but could not be recorded. Please retry.',
+      message_id,
+    });
+  }
+
+  if (!isNew) {
+    console.log(`[send] DUPLICATE message_id=${message_id}`);
+    return res.status(409).json({
+      error: 'DUPLICATE_MESSAGE',
+      message:
+        'This message_id was already used, so the message was not delivered again. ' +
+        'GET /v1/status/:message_id has the status of the first one; a new message needs a new message_id.',
       message_id,
     });
   }

@@ -117,7 +117,7 @@ Submit a CHI/1.0 message envelope for delivery.
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `version` | `"1.0"` | yes | Protocol version. Must be `"1.0"`. |
-| `message_id` | string | yes | Globally unique message ID (UUID or ULID recommended) |
+| `message_id` | string | yes | Globally unique message ID (UUID or ULID recommended). Can be used once. |
 | `sender_did` | string | yes | `did:chi:` + the sender's Ed25519 public key as 64 lowercase hex characters (spec §4.2) |
 | `sender_type` | string | yes | Entity Identity code: `CA`, `LM`, `GN`, `AA`, `RB`, `DR`, `VH`, `US`, `CP`, `HS` (spec §4.3) |
 | `recipient_did` | string | yes | DID of the recipient |
@@ -126,7 +126,7 @@ Submit a CHI/1.0 message envelope for delivery.
 | `ttl_seconds` | integer | yes | Message time-to-live. Max 604800 (7 days). |
 | `payload_type` | string | yes | MIME-style descriptor: `text/plain`, `application/json`, etc. |
 | `payload` | any | yes | The message content. Shape is defined by `payload_type`. |
-| `created_at` | integer | yes | Unix timestamp in milliseconds when the message was created. |
+| `created_at` | integer | yes | Unix timestamp in milliseconds when the message was created. Must be within 5 minutes of now. |
 | `signature` | string | yes | Ed25519 signature over the canonical envelope, 128 lowercase hex characters (spec §6.6). The SDK's `signEnvelope` makes it. |
 
 **Responses:**
@@ -171,6 +171,15 @@ Submit a CHI/1.0 message envelope for delivery.
 {
   "error": "PERMISSION_DENIED",
   "reason": "DEFAULT_BLOCK",
+  "message_id": "msg_01HZ4K8MNPQ2R3T7UVWXY"
+}
+```
+
+`409 Conflict` — The `message_id` was used before. Nothing is delivered, and the status of the first message does not change:
+```json
+{
+  "error": "DUPLICATE_MESSAGE",
+  "message": "This message_id was already used, so the message was not delivered again. …",
   "message_id": "msg_01HZ4K8MNPQ2R3T7UVWXY"
 }
 ```

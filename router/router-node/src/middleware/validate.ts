@@ -41,6 +41,7 @@ const VALID_INTENT_NAMESPACES = new Set([
 ]);
 const VALID_INTENTS = /^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/; // e.g. "inform.shipping_update"
 const MAX_TTL_SECONDS = 7 * 24 * 60 * 60; // 7 days
+const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000;
 
 export function validateEnvelope(
   req: Request,
@@ -157,11 +158,13 @@ export function validateEnvelope(
     return;
   }
 
-  // Clock skew: reject messages created more than 5 minutes in the future
-  if (createdAt > nowMs + 5 * 60 * 1000) {
+  // Clock skew: created_at must be close to now, in both directions
+  if (Math.abs(createdAt - nowMs) > MAX_CLOCK_SKEW_MS) {
     res.status(400).json({
       error: 'CLOCK_SKEW',
-      message: `created_at is too far in the future. Check your system clock.`,
+      message:
+        'created_at must be within 5 minutes of the current time. ' +
+        'Check your system clock, and sign a message just before sending it.',
     });
     return;
   }

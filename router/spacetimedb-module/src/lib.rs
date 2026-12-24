@@ -48,7 +48,9 @@ pub struct Message {
     pub ttl_seconds: u32,
     /// MIME-like payload descriptor (e.g. "text/plain", "application/json")
     pub payload_type: String,
-    /// Unix timestamp in milliseconds
+    /// When the router accepted the message, by the router's clock: rate limits
+    /// count by it, so it must not come from the sender. The envelope's own
+    /// `created_at` is `expires_at - ttl_seconds * 1000`. Unix milliseconds.
     pub created_at: u64,
     /// Unix timestamp in milliseconds
     pub expires_at: u64,
@@ -157,12 +159,20 @@ fn require_router(ctx: &ReducerContext) -> Result<(), String> {
     }
 }
 
+/// `submit_message` refuses a repeated message_id with exactly this text. The
+/// router matches on it (`submitMessage` in services/spacetime.ts).
+const DUPLICATE_MESSAGE: &str = "duplicate message_id";
+
 // ---------------------------------------------------------------------------
 // Reducers
 // ---------------------------------------------------------------------------
 
 /// Called by a router node when it accepts a new CHI message.
 /// Inserts the message record and creates a pending ack.
+///
+/// The router delivers only after an `Ok`, so a message that is not recorded
+/// must be an `Err`. This is what keeps a message_id from being delivered twice,
+/// also when two routers receive it at the same moment.
 #[spacetimedb::reducer]
 pub fn submit_message(
     ctx: &ReducerContext,
@@ -190,16 +200,16 @@ pub fn submit_message(
             expires_at,
             ts
         );
-        return Ok(());
+        return Err("message has already expired".to_string());
     }
 
-    // Idempotency: if the message already exists, silently ignore.
+    // The first message keeps its record and its status.
     if ctx.db.messages().message_id().find(&message_id).is_some() {
         log::info!(
-            "submit_message: duplicate message_id {}, ignoring",
+            "submit_message: duplicate message_id {}, refused",
             message_id
         );
-        return Ok(());
+        return Err(DUPLICATE_MESSAGE.to_string());
     }
 
     ctx.db.messages().insert(Message {
