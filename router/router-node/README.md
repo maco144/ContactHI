@@ -252,7 +252,7 @@ Node health check and capability advertisement. Used by the router federation fo
 }
 ```
 
-`consent_enforcement` is `on-chain` while the registry is answering permission queries, `unverified` before the first answer and after a failed query, and `none` when the node runs without a registry (`CHI_ALLOW_NO_REGISTRY=true`).
+`consent_enforcement` is `on-chain` when the registry answered a permission query in the last 5 minutes and none has failed since, `unverified` otherwise, and `none` when the node runs without a registry (`CHI_ALLOW_NO_REGISTRY=true`).
 
 ## Delivery Channels
 

@@ -201,7 +201,7 @@ start without it.
 | `sdk/tests/client.test.ts` | 28 | ChiClient — send, checkPermission, waitForAck |
 | `sdk/tests/preferences.test.ts` | 25 | PreferencesManager — register, get, block/unblock |
 | `sdk/tests/setup.ts` | — | Jest global setup |
-| `router/router-node/tests/consent.test.ts` | 9 | Registry outage, denial, malformed recipient, health claims (`npm test`) |
+| `router/router-node/tests/consent.test.ts` | 12 | Registry outage, denial, malformed recipient, health claims (`npm test`) |
 
 The router tests drive a real router process against a fake chain RPC and SpacetimeDB.
 

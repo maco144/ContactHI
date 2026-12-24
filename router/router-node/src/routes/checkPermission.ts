@@ -24,12 +24,12 @@ checkPermissionRouter.post('/', async (req: Request, res: Response) => {
   >;
 
   const missing = ['sender_did', 'sender_type', 'recipient_did', 'intent'].filter(
-    (f) => !(req.body ?? {})[f]
+    (f) => typeof (req.body ?? {})[f] !== 'string' || !req.body[f]
   );
   if (missing.length) {
     return res.status(400).json({
       error: 'MISSING_FIELD',
-      message: `Required field(s) missing: ${missing.join(', ')}.`,
+      message: `Required string field(s) missing: ${missing.join(', ')}.`,
     });
   }
 

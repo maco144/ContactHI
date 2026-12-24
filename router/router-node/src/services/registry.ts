@@ -174,16 +174,16 @@ async function queryRegistry(msg: Record<string, unknown>): Promise<unknown> {
   }
 }
 
-/** Whether the most recent permission query was answered by the registry. */
-let registryAnswering = false;
+/** When the registry last answered a permission query; 0 once a query fails. */
+let lastAnswerAt = 0;
 
 /**
  * What /v1/health may claim. Configuring a contract address proves nothing, so
- * `on-chain` is reported only while the registry is answering permission queries.
+ * `on-chain` needs a permission query answered recently and none failed since.
  */
 export function consentEnforcement(): 'on-chain' | 'unverified' | 'none' {
   if (!config.registry_contract) return 'none';
-  return registryAnswering ? 'on-chain' : 'unverified';
+  return Date.now() - lastAnswerAt < CACHE_TTL_MS ? 'on-chain' : 'unverified';
 }
 
 /**
@@ -191,14 +191,14 @@ export function consentEnforcement(): 'on-chain' | 'unverified' | 'none' {
  * data during delivery, NOT for the permission decision — that is `checkPermission`.
  * Returns null if the recipient has no profile.
  */
-export async function getPreferences(address: string): Promise<HumanPreferences | null> {
+export async function getPreferences(recipient_did: string): Promise<HumanPreferences | null> {
+  if (!config.registry_contract) return null;
+  const address = recipientToAddress(recipient_did);
+  if (!address) return null;
+
   const cached = prefCache.get(address);
   if (cached && Date.now() < cached.expires) {
     return cached.value;
-  }
-
-  if (!config.registry_contract) {
-    return null;
   }
 
   try {
@@ -285,9 +285,9 @@ export async function checkPermission(
     if (typeof response?.allowed !== 'boolean') {
       throw new Error('answer is not a PermissionResponse');
     }
-    registryAnswering = true;
+    lastAnswerAt = Date.now();
   } catch (err) {
-    registryAnswering = false;
+    lastAnswerAt = 0;
     throw new Error(
       `Registry query failed: ${err instanceof Error ? err.message : String(err)}`
     );
@@ -315,15 +315,18 @@ export async function checkPermission(
 
 /**
  * did:chi:<address> / did:cosmos:<chain>:<address> → <address>, or null when it
- * is not an account address on the registry's chain. The contract cannot hold
+ * is not an account address on the registry's chain. An entity-type fragment
+ * (`#AA`, spec §4.2) is dropped, and a bare address is accepted: the SDK passes
+ * one through when it asks for a permission check. The contract cannot hold
  * preferences for such a recipient, so the sender is denied, not told to retry.
  */
 function recipientToAddress(did: string): string | null {
   // Outside the try: a malformed REGISTRY_CONTRACT is our fault, not the recipient's.
   const { prefix } = fromBech32(config.registry_contract);
   try {
-    if (!did.startsWith('did:')) return null;
-    const address = did.slice(did.lastIndexOf(':') + 1);
+    const [id, type, ...rest] = did.split('#');
+    if (rest.length || (type !== undefined && !toEntityCode(type))) return null;
+    const address = id.slice(id.lastIndexOf(':') + 1);
     const decoded = fromBech32(address);
     const valid =
       decoded.prefix === prefix &&

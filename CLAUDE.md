@@ -194,7 +194,7 @@ With a registry configured, both endpoints **fail closed**: no usable answer wit
 (unreachable RPC, nonexistent contract, unexpected response) is 503 `REGISTRY_UNAVAILABLE`
 and nothing is stored. A recipient that is not an account address on the registry's chain is
 denied with `INVALID_RECIPIENT`. `/v1/health` reports `registry.consent_enforcement` as
-`on-chain` only while the latest permission query succeeded, otherwise `unverified`
+`on-chain` only if the latest permission query succeeded within 5 minutes, else `unverified`
 (`none` without a registry).
 
 ⚠️ The SDK has called this endpoint since it was written; the router did not serve it
@@ -327,6 +327,6 @@ Exit 1 on any FAIL. `created_at` is Unix **milliseconds** — an ISO string is a
 - `scripts/test-spacetime.sh` runs the module and the router against a throwaway local
   engine: caller checks on every reducer, table access, send → status. Run it when you
   change either side; a new reducer must be added to its `CALLS` list or it fails
-- Router tests live in `router/router-node/tests/`, run with `npm test` (9 tests): a real
+- Router tests live in `router/router-node/tests/`, run with `npm test` (12 tests): a real
   router process against a fake chain RPC and a fake SpacetimeDB
 - All SDK tests mock CosmWasm and SpacetimeDB HTTP calls (no live chain required)

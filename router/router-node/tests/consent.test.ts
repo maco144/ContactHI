@@ -222,6 +222,7 @@ test('malformed recipient: denied without asking the registry', async () => {
     `did:chi:${valid.toUpperCase()}`,
     `did:chi:${address(12, 'osmo')}`, // another chain
     `did:chi:${address(12, 'cosmos', 5)}`, // not an account length
+    `did:chi:${valid}#nonsense`,
   ]) {
     const { check, send, stored } = await ask(url, recipient);
     assert.deepEqual([check.status, check.body.allowed, check.body.reason],
@@ -229,19 +230,37 @@ test('malformed recipient: denied without asking the registry', async () => {
     assert.deepEqual([send.status, send.body.reason], [403, 'INVALID_RECIPIENT'], recipient);
     assert.deepEqual(stored, [], recipient);
   }
-  for (const recipient of [valid, 7, [did(12)]]) { // not a DID at all
+  for (const recipient of [7, [did(12)]]) {
     const { check, send, stored } = await ask(url, recipient);
-    assert.equal(check.body.allowed, false);
+    assert.deepEqual([check.status, check.body.error], [400, 'MISSING_FIELD']);
     assert.deepEqual([send.status, send.body.error], [400, 'INVALID_DID']);
     assert.deepEqual(stored, []);
   }
   assert.equal(chainQueries, before);
 });
 
+test('recipient with an entity-type fragment, or a bare address in a check', async () => {
+  chain = GRANT;
+  const { check, send } = await ask(url, `${did(14)}#AA`);
+  assert.deepEqual([check.body.allowed, send.status], [true, 202]);
+  const bare = await post(`${url}/v1/check-permission`, question(address(14)));
+  assert.equal(bare.body.allowed, true);
+});
+
+test('invalid field types are 400 and do not change what health reports', async () => {
+  const res = await post(`${url}/v1/check-permission`, { ...question(did(15)), sender_did: 7 });
+  assert.equal(res.status, 400);
+  assert.equal(await enforcement(url), 'on-chain');
+});
+
 test('registry stops answering: 503 after the timeout, and health stops claiming', async () => {
   chain = 'silent';
   assert.equal(await enforcement(url), 'on-chain');
   await assertUnavailable(url, did(13));
+});
+
+test('a malformed REGISTRY_CONTRACT refuses to start', async () => {
+  await assert.rejects(startRouter({ REGISTRY_CONTRACT: 'cosmos1abc...xyz' }), /not a valid bech32/);
 });
 
 test('CHI_ALLOW_NO_REGISTRY: still delivers to agent-inbox and says it is unenforced', async () => {

@@ -128,10 +128,7 @@ sendRouter.post('/', validateEnvelope, async (req: Request, res: Response) => {
   // Fetch full preferences for channel endpoint data (FCM token, phone, etc.)
   let prefs = null;
   try {
-    // Extract address from DID for lookup
-    const parts = recipient_did.split(':');
-    const address = parts[parts.length - 1];
-    prefs = await getPreferences(address);
+    prefs = await getPreferences(recipient_did);
   } catch {
     // Non-fatal — delivery will proceed with available channels
   }
