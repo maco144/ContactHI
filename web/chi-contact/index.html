@@ -124,7 +124,7 @@
   </h1>
   <p class="hero-sub">
     AI agents are entering production. They will contact you — unless you set the rules first.
-    ContactHI lets you declare your reachability preferences on-chain, before any agent sends anything.
+    ContactHI lets you declare who may reach you, signed with your own key, before any agent sends anything.
   </p>
   <form class="waitlist-form" id="waitlistForm" onsubmit="handleSubmit(event)">
     <input type="email" placeholder="your@email.com" required id="emailInput" />
@@ -151,7 +151,7 @@
     </div>
     <div class="timeline-item good">
       <div class="tl-label">CHI/1.0</div>
-      <div class="tl-text">You declare your rules on-chain. Agents must query before sending. <strong>Default: block everything.</strong></div>
+      <div class="tl-text">You sign your rules. The router checks them before it delivers anything. <strong>Default: block everything.</strong></div>
     </div>
   </div>
 </div>
@@ -166,25 +166,25 @@
     </div>
     <div class="step">
       <div class="step-num">02 // REGISTER</div>
-      <div class="step-title">Publish on-chain</div>
-      <div class="step-desc">Your preference profile is stored on Cosmos. No company controls it. You own it with your private key.</div>
+      <div class="step-title">Sign and register</div>
+      <div class="step-desc">You sign your preference profile with your private key and send it to the router. Nobody can change it without that key.</div>
     </div>
     <div class="step">
       <div class="step-num">03 // ENFORCE</div>
       <div class="step-title">Agents must ask first</div>
-      <div class="step-desc">Any CHI-conformant agent must query your profile before sending. If you said block, no conformant router delivers it.</div>
+      <div class="step-desc">The router checks your signature and your rules for every message. If you said block, it does not deliver.</div>
     </div>
     <div class="step">
       <div class="step-num">04 // AUDIT</div>
-      <div class="step-title">Full history on-chain</div>
-      <div class="step-desc">Every contact attempt, permission grant, and delivery is logged. You have a complete, immutable record.</div>
+      <div class="step-title">A record of each delivery</div>
+      <div class="step-desc">The router records each message it accepts and what became of it.</div>
     </div>
   </div>
 </div>
 
 <div class="section">
   <h2>// YOUR PREFERENCE PROFILE</h2>
-  <p style="margin-bottom:1rem; opacity:0.7;">A preview of what your profile looks like on-chain:</p>
+  <p style="margin-bottom:1rem; opacity:0.7;">A preview of what your profile will look like:</p>
   <div class="pref-preview">
     <div class="label">// did:chi:human:your-address — preference profile</div>
     <div class="pref-row"><span class="pref-key">default_policy</span><span class="pref-val block">BLOCK</span></div>
@@ -202,7 +202,7 @@
     <div class="compare-col bad">
       <div class="compare-header">✗ TWILIO A2H / EXISTING PLATFORMS</div>
       <div class="compare-item">Operator-controlled, opt-out</div>
-      <div class="compare-item">No on-chain preference state</div>
+      <div class="compare-item">No preferences signed by the recipient</div>
       <div class="compare-item">No audit trail for compliance</div>
       <div class="compare-item">Single company controls the rules</div>
       <div class="compare-item">Defaults to maximum reach</div>
@@ -210,8 +210,8 @@
     <div class="compare-col good">
       <div class="compare-header">✓ CONTACTHI / CHI/1.0</div>
       <div class="compare-item">Human-controlled, opt-in</div>
-      <div class="compare-item">On-chain preference registry (CosmWasm)</div>
-      <div class="compare-item">Immutable audit trail, EU AI Act compliant</div>
+      <div class="compare-item">Preferences signed by you, enforced by the router</div>
+      <div class="compare-item">Delivery status for every accepted message</div>
       <div class="compare-item">Open protocol — no company controls it</div>
       <div class="compare-item">Default policy: BLOCK</div>
     </div>
@@ -220,9 +220,9 @@
 
 <div class="section">
   <h2>// EARLY ACCESS</h2>
-  <p style="opacity:0.7; margin-bottom:1.5rem;">The preference registry launches Q3 2026. Early access users get:</p>
+  <p style="opacity:0.7; margin-bottom:1.5rem;">Setting your preferences on this page is not possible yet. Early access users get:</p>
   <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(200px,1fr)); gap:0.6rem; margin-bottom:2rem;">
-    <div style="background:var(--surface); border:1px solid var(--border); padding:1rem; border-radius:4px; font-size:0.8rem; color:var(--muted);">✓ <span style="color:var(--text)">First preference profiles</span> on testnet</div>
+    <div style="background:var(--surface); border:1px solid var(--border); padding:1rem; border-radius:4px; font-size:0.8rem; color:var(--muted);">✓ <span style="color:var(--text)">First preference profiles</span></div>
     <div style="background:var(--surface); border:1px solid var(--border); padding:1rem; border-radius:4px; font-size:0.8rem; color:var(--muted);">✓ <span style="color:var(--text)">Direct input</span> on the preference model</div>
     <div style="background:var(--surface); border:1px solid var(--border); padding:1rem; border-radius:4px; font-size:0.8rem; color:var(--muted);">✓ <span style="color:var(--text)">Founding user status</span> — permanent in protocol history</div>
   </div>

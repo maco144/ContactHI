@@ -68,14 +68,14 @@ function canonicalize(value: unknown): string {
 }
 
 /**
- * Produce the canonical JSON string for signing: the envelope serialized
+ * Produce the canonical JSON string for signing: the envelope or record serialized
  * with all keys sorted alphabetically at every nesting level, with the
  * `signature` field omitted. The round trip through JSON signs what is sent:
  * a Date in the payload, for example, reaches the router as a string.
  */
-function canonicalJSON(envelope: ChiEnvelope): string {
+function canonicalJSON(message: object): string {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const { signature: _sig, ...withoutSig } = envelope
+  const { signature: _sig, ...withoutSig } = message as { signature?: unknown }
   return canonicalize(JSON.parse(JSON.stringify(withoutSig)))
 }
 
@@ -193,7 +193,6 @@ export async function signEnvelope(
   envelope: ChiEnvelope,
   private_key: string
 ): Promise<ChiEnvelope> {
-  const privKeyBytes = parsePrivateKey(private_key)
   const did = await didFromPrivateKey(private_key)
   if (envelope.sender_did !== did) {
     throw new SignatureError(
@@ -202,16 +201,25 @@ export async function signEnvelope(
     )
   }
 
-  const message = new TextEncoder().encode(canonicalJSON(envelope))
+  return signObject(envelope, private_key)
+}
+
+/** Sign any JSON object as an envelope is signed: over all fields but `signature`. */
+export async function signObject<T extends object>(
+  message: T,
+  private_key: string
+): Promise<T & { signature: string }> {
+  const privKeyBytes = parsePrivateKey(private_key)
+  const bytes = new TextEncoder().encode(canonicalJSON(message))
 
   let sigBytes: Uint8Array
   try {
-    sigBytes = await ed.signAsync(message, privKeyBytes)
+    sigBytes = await ed.signAsync(bytes, privKeyBytes)
   } catch (err) {
     throw new SignatureError('SIGNING_FAILED', `Signing failed: ${String(err)}`)
   }
 
-  return { ...envelope, signature: bytesToHex(sigBytes) }
+  return { ...message, signature: bytesToHex(sigBytes) }
 }
 
 // ---------------------------------------------------------------------------
@@ -267,7 +275,7 @@ export async function verifyEnvelope(
 // Validate
 // ---------------------------------------------------------------------------
 
-// These mirror the router's `validate.ts` and the contract's enums. If SDK-side
+// These mirror the router's `validate.ts`. If SDK-side
 // validation and router-side validation disagree, the SDK's job — telling you
 // before you spend a round trip — is worthless.
 const VALID_ENTITY_TYPES = new Set([
@@ -305,7 +313,7 @@ export function validateEnvelope(envelope: unknown): envelope is ChiEnvelope {
   // Sender entity type
   if (!VALID_ENTITY_TYPES.has(msg['sender_type'] as string)) return false
 
-  // Intent: `class.action`, where the class is one the registry can match
+  // Intent: `class.action`, where the class is one a rule can match
   const intent = msg['intent']
   if (typeof intent !== 'string' || !INTENT_PATTERN.test(intent)) return false
   if (!VALID_INTENT_NAMESPACES.has(intent.split('.')[0])) return false

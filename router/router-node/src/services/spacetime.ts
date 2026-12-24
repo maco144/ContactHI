@@ -220,9 +220,7 @@ export async function getAck(message_id: string): Promise<SpacetimeAck | null> {
  * Count messages this sender has already had accepted for this recipient inside
  * the current fixed rate-limit window.
  *
- * The registry declares the human's rate-limit policy but cannot enforce it —
- * enforcement needs a count of real deliveries, and the chain never sees one.
- * The router does: every accepted message is already a row in `messages`.
+ * Every accepted message is already a row in `messages`, so that is what counts.
  *
  * Windows are fixed, not rolling: `floor(now / period) * period`. A rolling
  * window would need a per-sender history scan on every send; a fixed window is
@@ -271,6 +269,26 @@ export async function writeToAgentInbox(
     JSON.stringify(message.payload),
     message.created_at,
   ]);
+}
+
+/**
+ * Store a preference record that this recipient signed. False when the stored
+ * one is as new or newer; that one stays.
+ */
+export function putPreferenceRecord(recipient_did: string, json: string, created_at: number): Promise<boolean> {
+  return callProcedure('put_preferences', [recipient_did, json, created_at]);
+}
+
+/**
+ * The stored preference record, or null when there is none. The caller must
+ * check its signature. Any answer that is not one of the two is an error.
+ */
+export async function getPreferenceRecord(recipient_did: string): Promise<string | null> {
+  const record = unwrapOption(await callProcedure('get_preferences', [recipient_did]));
+  if (record !== null && typeof record !== 'string') {
+    throw new Error('SpacetimeDB get_preferences: unexpected answer');
+  }
+  return record;
 }
 
 /** Record a verified request's signature. False when it was used before. */

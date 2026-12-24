@@ -1,6 +1,5 @@
 import { config } from '../config';
 import { ChiEnvelope } from '../middleware/validate';
-import { HumanPreferences } from './registry';
 import { writeToAgentInbox } from './spacetime';
 
 export type Channel = 'push' | 'sms' | 'email' | 'webhook' | 'agent-inbox';
@@ -253,17 +252,25 @@ export async function deliverAgentInbox(
 // Orchestrator
 // ---------------------------------------------------------------------------
 
+/** A preference record holds only `webhook_url` so far (spec §5.2). */
+export interface ChannelEndpoints {
+  fcm_token?: string;
+  phone?: string;
+  email?: string;
+  webhook_url?: string;
+}
+
 /**
  * Attempt delivery over the given channels in priority order.
  * Returns the first successful result, or the last failure if all channels fail.
  *
  * @param channels   Ordered list of channels to try
- * @param prefs      Recipient's preference record (provides channel-specific tokens)
+ * @param endpoints  Where to reach the recipient on those channels
  * @param message    The CHI envelope to deliver
  */
 export async function deliver(
   channels: Channel[],
-  prefs: HumanPreferences | null,
+  endpoints: ChannelEndpoints,
   message: ChiEnvelope
 ): Promise<DeliveryResult> {
   let lastResult: DeliveryResult = {
@@ -272,16 +279,12 @@ export async function deliver(
     error: 'NO_CHANNELS',
   };
 
-  // Resolve channel-specific endpoint data from preferences.
-  // In a real deployment these come from the on-chain preference record.
-  const channelEndpoints = extractEndpoints(prefs);
-
   for (const channel of channels) {
     let result: DeliveryResult;
 
     switch (channel) {
       case 'push': {
-        const token = channelEndpoints.fcm_token;
+        const token = endpoints.fcm_token;
         if (!token) {
           result = { success: false, channel: 'push', error: 'NO_FCM_TOKEN' };
           break;
@@ -291,7 +294,7 @@ export async function deliver(
       }
 
       case 'sms': {
-        const phone = channelEndpoints.phone;
+        const phone = endpoints.phone;
         if (!phone) {
           result = { success: false, channel: 'sms', error: 'NO_PHONE_NUMBER' };
           break;
@@ -301,7 +304,7 @@ export async function deliver(
       }
 
       case 'email': {
-        const email = channelEndpoints.email;
+        const email = endpoints.email;
         if (!email) {
           result = { success: false, channel: 'email', error: 'NO_EMAIL_ADDRESS' };
           break;
@@ -311,7 +314,7 @@ export async function deliver(
       }
 
       case 'webhook': {
-        const webhookUrl = channelEndpoints.webhook_url;
+        const webhookUrl = endpoints.webhook_url;
         if (!webhookUrl) {
           result = { success: false, channel: 'webhook', error: 'NO_WEBHOOK_URL' };
           break;
@@ -343,32 +346,4 @@ export async function deliver(
   }
 
   return lastResult;
-}
-
-// ---------------------------------------------------------------------------
-// Internal helpers
-// ---------------------------------------------------------------------------
-
-interface ChannelEndpoints {
-  fcm_token?: string;
-  phone?: string;
-  email?: string;
-  webhook_url?: string;
-}
-
-/**
- * Extract delivery endpoints from a HumanPreferences record.
- * The on-chain record stores these as extension fields; the exact schema
- * is defined by the CosmWasm preference registry contract.
- */
-function extractEndpoints(prefs: HumanPreferences | null): ChannelEndpoints {
-  if (!prefs) return {};
-  // The prefs object may carry extension fields cast through unknown
-  const ext = prefs as unknown as Record<string, string>;
-  return {
-    fcm_token: ext['fcm_token'],
-    phone: ext['phone'],
-    email: ext['email'],
-    webhook_url: ext['webhook_url'],
-  };
 }

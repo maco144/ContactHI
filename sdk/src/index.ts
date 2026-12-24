@@ -16,7 +16,7 @@
  *   })
  *
  *   const { message_id } = await client.send({
- *     to: 'did:chi:cosmos1recipientaddress',
+ *     to: 'did:chi:<public key of the recipient>',
  *     intent: 'inform.shipping_update',
  *     content: 'Your order has shipped.',
  *   })
@@ -26,7 +26,7 @@
 export { ChiClient } from './client'
 
 // Preferences manager (also accessible as client.preferences)
-export { PreferencesManager } from './preferences'
+export { PreferencesManager, signPreferences } from './preferences'
 
 // Envelope utilities
 export {
@@ -44,7 +44,6 @@ export {
   parseDID,
   isValidDID,
   addressFromDID,
-  resolveDID,
 } from './did'
 
 // Error classes
@@ -67,15 +66,16 @@ export type {
   Priority,
   PayloadType,
   MessageStatus,
-  RateLimitPeriod,
   // Core message
   ChiEnvelope,
   // Preferences
+  Preferences,
+  PreferenceRecord,
   PreferenceRule,
-  HumanPreferences,
+  RateLimitPolicy,
+  TimeWindow,
   // Results
   PermissionResult,
-  RateLimitPolicy,
   DeliveryAck,
   // Config
   ChiClientConfig,

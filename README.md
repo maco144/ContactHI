@@ -4,9 +4,9 @@
 
 **A consent-first, agent-to-human communication protocol for the agentic era.**
 
-Humans declare on-chain how, when, and by whom they may be contacted. Agents must check before they reach out. No message is delivered unless the recipient's own rules explicitly allow it.
+Humans declare how, when, and by whom they may be contacted, in a record signed with their own key. The router checks that record before every delivery. No message is delivered unless the recipient's own rules explicitly allow it.
 
-[Protocol Spec](protocol-spec.md) · [Router Node](router/router-node) · [SDK](sdk) · [Smart Contract](contracts)
+[Protocol Spec](protocol-spec.md) · [Router Node](router/router-node) · [SDK](sdk)
 
 </div>
 
@@ -14,13 +14,14 @@ Humans declare on-chain how, when, and by whom they may be contacted. Agents mus
 
 ## What is CHI?
 
-**CHI/1.0** (Contact-Human Interface) is an open protocol that puts humans in control of agent communication. As autonomous agents proliferate, the default of "anyone can message anyone" breaks down. CHI inverts it: reachability is **deny-by-default**, and consent is declared by the human, enforced by the network, and impossible for any single party to override.
+**CHI/1.0** (Contact-Human Interface) is an open protocol that puts humans in control of agent communication. As autonomous agents proliferate, the default of "anyone can message anyone" breaks down. CHI inverts it: reachability is **deny-by-default**, and consent is declared and signed by the recipient, and enforced by the router that delivers the message.
 
 ```
-Agent                    Router Node              Registry (CosmWasm)
+Agent                    Router Node                 SpacetimeDB
   │── POST /v1/send ────►│                              │
-  │   (CHI envelope)     │── CheckPermission ──────────►│
-  │                      │◄── allowed / denied ─────────│
+  │   (CHI envelope)     │── recipient's preferences? ─►│
+  │                      │◄── signed record ────────────│
+  │                      │── check signature and rules  │
   │                      │── threat-feed check          │
   │                      │── deliver via channel        │
   │                      │── write ack to SpacetimeDB   │
@@ -29,8 +30,8 @@ Agent                    Router Node              Registry (CosmWasm)
 
 ### Core principles
 
-- **Consent-first by default** — the registry defaults to `Block`; senders must be explicitly allowed.
-- **User-owned preferences** — rules live on-chain (CosmWasm). No admin, company, or router can override an individual's settings.
+- **Consent-first by default** — no record means no delivery; senders must be explicitly allowed. A bad signature or a failed lookup refuses too.
+- **Signed preferences** — only the recipient's key can make or change its rules, and the router checks the signature every time. This is enforced by the router, not on-chain: a recipient trusts the router that serves it to apply the rules.
 - **Stateless, federated routers** — any node can route any message; shared state lives in SpacetimeDB, so any node can report delivery status in real time.
 - **Pluggable delivery** — push, SMS, email, webhook, in-app, or agent-inbox. The recipient decides the channel order.
 
@@ -41,12 +42,12 @@ Agent                    Router Node              Registry (CosmWasm)
 | Directory | Language | Purpose |
 |-----------|----------|---------|
 | [`protocol-spec.md`](protocol-spec.md) | Markdown | Authoritative CHI/1.0 wire spec — envelope format, error codes, semantics |
-| [`contracts/`](contracts) | Rust (CosmWasm) | On-chain preference registry |
+| [`contracts/`](contracts) | Rust (CosmWasm) | Preference registry contract. Never deployed, and used by nothing here |
 | [`router/router-node/`](router/router-node) | TypeScript / Express | Reference router node |
-| [`router/spacetimedb-module/`](router/spacetimedb-module) | Rust (SpacetimeDB) | Real-time message / ack storage |
+| [`router/spacetimedb-module/`](router/spacetimedb-module) | Rust (SpacetimeDB) | Message, ack and preference storage |
 | [`sdk/`](sdk) | TypeScript | `@contacthi/sdk` client library |
 | [`extension/`](extension) | TypeScript | Browser extension — detects & filters AI-generated content (on-device model) |
-| [`web/`](web) | HTML / CSS | Developer landing page and user preference-registration UI |
+| [`web/`](web) | HTML / CSS | Developer landing page and page for recipients |
 
 See [`PROJECT_INDEX.md`](PROJECT_INDEX.md) for a full map of modules and entry points.
 
@@ -73,13 +74,13 @@ const client = new ChiClient({
 
 // Always check permission before sending
 const perm = await client.checkPermission({
-  recipient: 'did:chi:cosmos1recipient...',
+  recipient: 'did:chi:<recipient public key>',
   intent: 'inform.shipping_update',
 })
 if (!perm.allowed) return
 
 const { message_id } = await client.send({
-  to: 'did:chi:cosmos1recipient...',
+  to: 'did:chi:<recipient public key>',
   intent: 'inform.shipping_update',
   content: 'Your order has shipped.',
   ttl: 86400,
@@ -94,23 +95,27 @@ const ack = await client.waitForAck(message_id, 60000)
 cd router/router-node
 npm install
 npm run build
-REGISTRY_CONTRACT=cosmos1... npm start    # listens on :3001
+SPACETIMEDB_TOKEN=... npm start    # listens on :3001
 ```
 
 Or with Docker:
 
 ```bash
 docker build -t chi-router .
-docker run -p 3001:3001 -e REGISTRY_CONTRACT=cosmos1... chi-router
+docker run -p 3001:3001 -e SPACETIMEDB_TOKEN chi-router
 ```
 
-The `REGISTRY_CONTRACT` (the CosmWasm registry address) is the only required variable. Delivery-channel credentials (FCM, Twilio, SMTP) are optional — see [Configuration](#configuration).
+`SPACETIMEDB_TOKEN` is the only required variable ([how to get one](router/router-node/README.md#connecting-to-spacetimedb)). Delivery-channel credentials (FCM, Twilio, SMTP) are optional — see [Configuration](#configuration).
 
-Without it there are no on-chain rules to read, so every permission check trivially grants
-and the node is **not** consent-first. Rather than let that happen quietly, the router
-refuses to start unless you opt in with `CHI_ALLOW_NO_REGISTRY=true` — which limits
-delivery to the `agent-inbox` channel, logs every ungoverned grant, and makes
-`/v1/health` report `registry.consent_enforcement: "none"`.
+### Register your preferences
+
+```typescript
+// As a recipient: your address is did:chi:<your public key>
+await new ChiClient({ router_url: 'https://chi.delivery', private_key }).preferences.set({
+  default_policy: 'block',
+  rules: [{ sender_type: 'AA', intent: 'inform', allowed_channels: ['agent-inbox'] }],
+})
+```
 
 ### Build the smart contract
 
@@ -128,19 +133,21 @@ RUSTFLAGS='-C link-arg=-s' cargo build --release --target wasm32-unknown-unknown
 
 Every message is a signed **CHI envelope** — canonical JSON with Ed25519 signatures (`@noble/ed25519`). Keys are sorted alphabetically at all nesting levels and the `signature` field is omitted before signing. The sender's DID is its public key (`did:chi:<64 hex characters>`), and routers refuse an envelope without a valid signature.
 
-### Rule matching (on-chain)
+### Preferences
 
-When a router asks the registry whether a sender may reach a recipient, rules are matched in priority order:
+A recipient registers one signed record of rules with `POST /v1/preferences` ([spec §5](protocol-spec.md#5-preference-registry)). A newer record replaces an older one, never the other way round. The router matches its rules in priority order:
 
 1. Exact `sender_type` + exact `intent`
-2. Exact `sender_type` + `Any` intent
-3. `Any` sender_type + exact `intent`
-4. `Any` sender_type + `Any` intent
-5. → `default_policy` (`Block` or `Allow`)
+2. Exact `sender_type` + `any` intent
+3. `any` sender_type + exact `intent`
+4. `any` sender_type + `any` intent
+5. → `default_policy` (`block` or `allow`)
+
+Recipients are `did:chi:<Ed25519 public key>`. Messages to an older `did:chi:cosmos1…` address are refused: see [moving to a new address](protocol-spec.md#45-moving-from-a-cosmos-address).
 
 ### Delivery
 
-The router tries delivery channels in the order declared in the recipient's rules. First success wins; `agent_inbox` (a SpacetimeDB write) is the default fallback. Router nodes are stateless; message, inbox and preference tables are private to the database, while delivery acks are publicly readable, so clients can subscribe to delivery status in real time.
+The router tries delivery channels in the order declared in the recipient's rules. First success wins. `agent-inbox` is a SpacetimeDB write. Router nodes are stateless; message, inbox and preference tables are private to the database, while delivery acks are publicly readable, so clients can subscribe to delivery status in real time.
 
 ---
 
@@ -149,6 +156,8 @@ The router tries delivery channels in the order declared in the recipient's rule
 | Method | Path | Purpose |
 |--------|------|---------|
 | `POST` | `/v1/send` | Submit a CHI envelope |
+| `POST` | `/v1/preferences` | A recipient registers its signed preferences |
+| `POST` | `/v1/check-permission` | Ask whether a send would be allowed |
 | `GET` | `/v1/status/:message_id` | Poll delivery status |
 | `GET` | `/v1/health` | Node health + capabilities |
 | `GET` | `/` | Root info page |
@@ -165,11 +174,8 @@ Router node environment variables:
 |-----|---------|-------|
 | `PORT` | `3001` | |
 | `NODE_ID` | `contacthi-node-local` | Must be unique in the federation |
-| `REGISTRY_CONTRACT` | — | **Required** — CosmWasm bech32 address |
-| `CHI_ALLOW_NO_REGISTRY` | `false` | `true` to run with consent enforcement off, on purpose |
 | `NODE_ENDPOINT_URL` | `http://localhost:$PORT` | Advertised to peers in `router_nodes` |
 | `TRUSTED_PROXIES` | `loopback` | Proxies whose `X-Forwarded-For` is believed by the per-IP limit (addresses or CIDR, comma-separated) |
-| `COSMOS_RPC` | `https://rpc.cosmos.directory/cosmoshub` | |
 | `SPACETIMEDB_URL` | `http://localhost:3000` | |
 | `SPACETIMEDB_DB` | `contacthi` | |
 | `SPACETIMEDB_TOKEN` | — | **Required** — router identity token, see [router README](router/router-node/README.md#connecting-to-spacetimedb) |
@@ -188,7 +194,7 @@ Router node environment variables:
 
 **Intent format**: `namespace.action` (e.g. `inform.shipping_update`, `collect.survey`) or named constants `Inform`, `Collect`, `Authorize`, `Escalate`, `Result`, `Any`.
 
-**Channels**: `push`, `sms`, `email`, `webhook`, `in_app`, `agent_inbox`.
+**Channels**: `push`, `sms`, `email`, `webhook`, `in-app`, `agent-inbox`.
 
 ---
 
@@ -201,14 +207,14 @@ cd sdk && npm install && npm test && npm run lint
 # Contract
 cd contracts && cargo test
 
-# Router node, against a fake chain and database
+# Router node, against a fake database
 cd router/router-node && npm install && npm test
 
 # Router node + SpacetimeDB module, against a throwaway local engine (2.0.4)
 STDB_BIN=/path/to/spacetimedb-standalone scripts/test-spacetime.sh
 ```
 
-SDK tests (Jest + ts-jest) mock CosmWasm and SpacetimeDB, so no live chain is required.
+SDK tests (Jest + ts-jest) mock the router, so nothing has to run.
 
 ---
 

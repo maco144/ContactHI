@@ -92,7 +92,22 @@ pub struct Ack {
     pub updated_at: u64,
 }
 
-/// Router-side cache of on-chain recipient preferences (TTL-based invalidation).
+/// A recipient's preferences, signed by the recipient (spec §5).
+///
+/// This module does not check the signature. Every router does, each time it
+/// reads a record, so a row that was tampered with here refuses all senders.
+#[spacetimedb::table(name = "preferences", accessor = preferences)]
+pub struct Preferences {
+    /// `did:chi:<Ed25519 public key>`, the key that signed the record
+    #[primary_key]
+    pub recipient_did: String,
+    /// The signed record as JSON text
+    pub record_json: String,
+    /// The record's own `created_at`, Unix timestamp in milliseconds
+    pub created_at: u64,
+}
+
+/// Not used: routers read `preferences` on every decision and cache nothing.
 #[spacetimedb::table(name = "preference_cache", accessor = preference_cache)]
 pub struct PreferenceCache {
     #[primary_key]
@@ -347,8 +362,7 @@ pub fn update_ack(
     Ok(())
 }
 
-/// Called by a router node to cache CosmWasm preference query results.
-/// Replaces any existing cache entry for the recipient.
+/// Not used by the router any more; see `PreferenceCache`. Replaces any existing cache entry for the recipient.
 #[spacetimedb::reducer]
 pub fn cache_preferences(
     ctx: &ReducerContext,
@@ -564,6 +578,41 @@ pub fn count_messages_since(
             .filter(|m| m.sender_did == sender_did && m.created_at >= since_ms)
             .count();
         Ok(sent as u64)
+    })
+}
+
+/// Store a preference record the router has verified. `false` means the stored
+/// record is as new or newer, and stays: an old record cannot be replayed.
+#[spacetimedb::procedure]
+pub fn put_preferences(
+    ctx: &mut ProcedureContext,
+    recipient_did: String,
+    record_json: String,
+    created_at: u64,
+) -> Result<bool, String> {
+    ctx.try_with_tx(|tx| {
+        require_router(tx)?;
+        let stored = tx.db.preferences().recipient_did();
+        let row = Preferences {
+            recipient_did: recipient_did.clone(),
+            record_json: record_json.clone(),
+            created_at,
+        };
+        match stored.find(&recipient_did) {
+            Some(old) if old.created_at >= created_at => return Ok(false),
+            Some(_) => stored.update(row),
+            None => tx.db.preferences().insert(row),
+        };
+        Ok(true)
+    })
+}
+
+/// The stored preference record of one recipient, or `None`.
+#[spacetimedb::procedure]
+pub fn get_preferences(ctx: &mut ProcedureContext, recipient_did: String) -> Result<Option<String>, String> {
+    ctx.try_with_tx(|tx| {
+        require_router(tx)?;
+        Ok(tx.db.preferences().recipient_did().find(&recipient_did).map(|p| p.record_json))
     })
 }
 

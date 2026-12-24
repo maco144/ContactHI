@@ -8,12 +8,12 @@
 #
 # Usage: scripts/diagnose.sh            (needs `ssh rising`, curl, jq, openssl 3)
 #   CHI_URL=https://… CHI_HOST=… CHI_NODE_ID=… to point it elsewhere.
-#   CHI_RECIPIENT=did:chi:… is required once a registry is configured: an account
-#   whose preferences allow any AA sender to inform (the sender's key is new each run).
+#   CHI_RECIPIENT=did:chi:… to send to an existing recipient, whose preferences
+#   must allow any AA sender to inform (the sender's key is new each run).
 # Exit 0 = no FAIL (WARNs allowed), 1 = something is broken.
 #
-# Leaves one message in agent_inbox per run, to CHI_RECIPIENT,
-# signed with a key made for that run.
+# Without CHI_RECIPIENT it registers a recipient of its own, with a key made for
+# that run. Leaves one message in agent_inbox per run, and that recipient's record.
 
 set -uo pipefail
 source "$(dirname "$0")/sign.sh"
@@ -22,7 +22,7 @@ CHI_URL="${CHI_URL:-https://chi.delivery}"
 CHI_HOST="${CHI_HOST:-rising}"
 CHI_NODE_ID="${CHI_NODE_ID:-chi-router-baremetal-1}"
 STDB_DB="${STDB_DB:-contacthi}"
-CHI_RECIPIENT="${CHI_RECIPIENT:-did:chi:diagnose-recipient}"
+CHI_RECIPIENT="${CHI_RECIPIENT:-}"
 
 if [ -t 1 ]; then G=$'\e[32m' Y=$'\e[33m' R=$'\e[31m' D=$'\e[2m' N=$'\e[0m'; else G= Y= R= D= N=; fi
 FAILS=0 WARNS=0
@@ -42,18 +42,28 @@ if [ "$(jq -r '.status // empty' <<<"$health" 2>/dev/null)" = ok ]; then
   ok "health 200 (liveness only — the checks below are the real ones)"
   node_in_health=$(jq -r .node_id <<<"$health")
   [ "$node_in_health" = "$CHI_NODE_ID" ] || warn "health reports node_id=$node_in_health, expected $CHI_NODE_ID"
-  case "$(jq -r '.registry.consent_enforcement' <<<"$health")" in
-    none) warn "consent NOT enforced — no registry contract; every send is granted (CHI_ALLOW_NO_REGISTRY)" ;;
-    on-chain) ok "registry contract $(jq -r .registry.contract <<<"$health") is answering" ;;
-    *) warn "registry contract $(jq -r .registry.contract <<<"$health") has not answered a permission query recently" ;;
-  esac
 else
   fail "health: ${health:-no response}"
 fi
 
 msg_id="diag-$(date +%s)-$$"
-key=$(mktemp); trap 'rm -f "$key"' EXIT
+key=$(mktemp) reader_key=$(mktemp); trap 'rm -f "$key" "$reader_key"' EXIT
 new_key "$key"
+if [ -z "$CHI_RECIPIENT" ]; then
+  new_key "$reader_key"
+  CHI_RECIPIENT=$(key_did "$reader_key")
+  record=$(sign_envelope "$reader_key" "$(jq -nc --arg did "$CHI_RECIPIENT" --argjson now "$(date +%s%3N)" '{
+    action: "preferences.put", recipient_did: $did, created_at: $now, default_policy: "block",
+    rules: [{sender_type: "AA", intent: "inform", allowed_channels: ["agent-inbox"]}] }')")
+  refused=$(curl -s -m 15 -X POST "$CHI_URL/v1/check-permission" -H 'content-type: application/json' \
+    -d "$(jq -nc --arg from "$(key_did "$key")" --arg to "$CHI_RECIPIENT" \
+      '{sender_did: $from, sender_type: "AA", recipient_did: $to, intent: "inform.diagnostic"}')")
+  if [ "$(jq -r .reason <<<"$refused" 2>/dev/null)" = RECIPIENT_NOT_FOUND ]; then ok "a recipient without preferences is refused"
+  else fail "a recipient without preferences is not refused: $refused"; fi
+  put=$(curl -s -m 15 -X POST "$CHI_URL/v1/preferences" -H 'content-type: application/json' -d "$record")
+  if jq -e .recipient_did <<<"$put" >/dev/null 2>&1; then ok "signed preferences are stored"
+  else fail "preferences: $put"; fi
+fi
 envelope=$(sign_envelope "$key" "$(jq -nc --arg id "$msg_id" --arg did "$(key_did "$key")" --arg to "$CHI_RECIPIENT" --argjson now "$(date +%s%3N)" '{
   version: "1.0", message_id: $id,
   sender_did: $did, sender_type: "AA",
@@ -86,6 +96,8 @@ if [ "$send_code" = 202 ]; then
 else
   fail "send HTTP $send_code: $send_body"
 fi
+enforcement=$(curl -s -m 10 "$CHI_URL/v1/health" | jq -r .registry.consent_enforcement)
+[ "$enforcement" = router ] && ok "health reports consent enforced by the router" || fail "health reports consent_enforcement=$enforcement after a send"
 
 echo "== on box: $CHI_HOST"
 
@@ -95,7 +107,6 @@ box=$(ssh -o ConnectTimeout=10 -o BatchMode=yes "$CHI_HOST" "
   echo '#nodes'; curl -s -m 5 -X POST localhost:3000/v1/database/$STDB_DB/sql --data-raw 'SELECT * FROM router_nodes'
   echo; echo '#now'; date +%s%3N
   echo '#errors'; sudo docker logs --since 24h chi-router 2>&1 | grep -ciE 'error|fail|unhandled'
-  echo '#grants'; sudo docker logs --since 24h chi-router 2>&1 | grep 'UNENFORCED: granting' | grep -vcF '$CHI_RECIPIENT'
   echo '#disk'; df -P / | awk 'NR==2 {print \$5}'
 " 2>&1)
 if [ $? -ne 0 ] && ! grep -q '^#container' <<<"$box"; then
@@ -130,9 +141,8 @@ else
     info "messages_routed: $(jq -r .messages_routed <<<"$row") lifetime"
   fi
 
-  errs=$(section errors); grants=$(section grants)
+  errs=$(section errors)
   [ "${errs:-0}" -eq 0 ] && ok "0 error lines in 24h logs" || warn "$errs error lines in 24h logs — sudo docker logs --since 24h chi-router"
-  info "ungoverned grants in 24h: ${grants:-0} (real traffic, excluding diagnose runs)"
 
   disk=$(section disk); disk=${disk%\%}
   [ "${disk:-100}" -lt 85 ] && ok "disk ${disk}% used" || warn "disk ${disk}% used"

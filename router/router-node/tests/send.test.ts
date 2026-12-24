@@ -1,48 +1,30 @@
 /**
  * POST /v1/send accepts an envelope only when the sender signed it. Envelopes
  * come from the real SDK, so these tests also hold the two canonical JSON
- * implementations together. SpacetimeDB is a local stub that records calls and
- * refuses a repeated message_id as the module does.
+ * implementations together. The recipient allows everyone, so every refusal here
+ * is about the envelope; preferences.test.ts has the consent rules.
  */
 import { after, before, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, Server } from 'node:http';
-import { AddressInfo } from 'node:net';
 import express from 'express';
 import {
-  ChiClient, createEnvelope, didFromPrivateKey, signEnvelope, verifyEnvelope,
+  ChiClient, createEnvelope, didFromPrivateKey, signEnvelope, signPreferences, verifyEnvelope,
 } from '../../../sdk/src';
+import { FakeSpacetime, listen } from './fakeSpacetime';
 
 const KEY = 'a'.repeat(64); // test keys, used nowhere else
 const OTHER_KEY = 'b'.repeat(64);
-const RECIPIENT = 'did:chi:cosmos1recipient';
+const RECIPIENT_KEY = 'c'.repeat(64);
 
-let router: Server, database: Server, url: string;
-let calls: string[] = [];
-let submitted = new Map<string, unknown[]>(); // message_id → submit_message arguments
-
-const listen = (server: Server) =>
-  new Promise<string>((resolve) =>
-    server.listen(0, '127.0.0.1', () =>
-      resolve(`http://127.0.0.1:${(server.address() as AddressInfo).port}`)
-    )
-  );
+const db = new FakeSpacetime();
+let router: Server, url: string, RECIPIENT: string;
 
 before(async () => {
-  database = createServer(async (req, res) => {
-    let body = '';
-    for await (const chunk of req) body += chunk;
-    const name = req.url!.split('/').pop()!;
-    calls.push(name);
-    if (name === 'submit_message') {
-      const args = JSON.parse(body);
-      if (submitted.has(args[0])) res.statusCode = 530;
-      else submitted.set(args[0], args);
-    }
-    res.end(res.statusCode === 530 ? 'duplicate message_id' : '');
-  });
-  process.env.SPACETIMEDB_URL = await listen(database);
-  process.env.REGISTRY_CONTRACT = '';
+  process.env.SPACETIMEDB_URL = await listen(db.server);
+  const open = await signPreferences({ rules: [], default_policy: 'allow' }, RECIPIENT_KEY);
+  RECIPIENT = open.recipient_did;
+  db.records.set(RECIPIENT, [JSON.stringify(open), open.created_at]);
   delete process.env.NULLCONE_URL;
 
   // Loaded here because config reads the environment on import.
@@ -57,11 +39,11 @@ before(async () => {
 });
 after(() => {
   router.close();
-  database.close();
+  db.server.close();
 });
 beforeEach(() => {
-  calls = [];
-  submitted = new Map();
+  db.calls = [];
+  db.messages.clear();
 });
 
 async function signed(content: unknown = 'hi', changes: { created_at?: number } = {}) {
@@ -87,7 +69,7 @@ async function post(path: string, body: unknown) {
 async function refused(body: unknown, error = 'SIGNATURE_INVALID') {
   const res = await post('/v1/send', body);
   assert.deepEqual([res.status, res.body.error], [400, error]);
-  assert.deepEqual(calls, [], 'nothing may be recorded');
+  assert.deepEqual(db.calls, [], 'nothing may be recorded');
 }
 
 test('ChiClient.send() is accepted', async () => {
@@ -99,7 +81,7 @@ test('ChiClient.send() is accepted', async () => {
   });
   const { status } = await client.send({ to: RECIPIENT, intent: 'inform.test', content: 'hi' });
   assert.equal(status, 'delivered');
-  assert.deepEqual(calls, ['submit_message', 'write_agent_inbox', 'update_ack']);
+  assert.deepEqual(db.calls, ['get_preferences', 'submit_message', 'write_agent_inbox', 'update_ack']);
 });
 
 test('valid signature: 202, whatever the payload holds', async () => {
@@ -122,10 +104,10 @@ test('key order on the wire does not matter', async () => {
 test('repeated message_id: 409, not delivered again, first status left alone', async () => {
   const envelope = await signed();
   assert.equal((await post('/v1/send', envelope)).status, 202);
-  calls = [];
+  db.calls = [];
   const again = await post('/v1/send', envelope);
   assert.deepEqual([again.status, again.body.error], [409, 'DUPLICATE_MESSAGE']);
-  assert.deepEqual(calls, ['submit_message'], 'no delivery, no update_ack');
+  assert.deepEqual(db.calls, ['get_preferences', 'submit_message'], 'no delivery, no update_ack');
 });
 
 test('created_at more than 5 minutes from now, either way: 400', async () => {
@@ -146,7 +128,7 @@ test('a backdated message is recorded at server time and expires by its own', as
   const before = Date.now();
   const envelope = await signed('hi', { created_at: before - 4 * 60_000 });
   assert.equal((await post('/v1/send', envelope)).status, 202);
-  const args = submitted.get(envelope.message_id)!;
+  const args = db.messages.get(envelope.message_id)!;
   const [acceptedAt, expiresAt] = args.slice(8, 10) as number[];
   assert.ok(acceptedAt >= before && acceptedAt <= Date.now());
   assert.equal(expiresAt, envelope.created_at + envelope.ttl_seconds * 1000);
@@ -240,7 +222,8 @@ test('recipient_did over 256 characters: 400 on send and check-permission', asyn
     const res = await post('/v1/check-permission', envelope);
     assert.deepEqual([res.status, res.body.error], [400, 'INVALID_DID']);
   }
+  // The longest DID gets past this check, to the consent decision.
   const longest = await to(256);
-  assert.equal((await post('/v1/check-permission', longest)).body.allowed, true);
-  assert.equal((await post('/v1/send', longest)).status, 202);
+  assert.equal((await post('/v1/check-permission', longest)).body.reason, 'RECIPIENT_NOT_FOUND');
+  assert.equal((await post('/v1/send', longest)).status, 403);
 });

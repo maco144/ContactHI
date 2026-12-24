@@ -1,11 +1,11 @@
 import express from 'express';
-import { fromBech32 } from '@cosmjs/encoding';
 import { config } from './config';
 import { healthRouter } from './routes/health';
 import { sendRouter } from './routes/send';
 import { statusRouter } from './routes/status';
 import { checkPermissionRouter } from './routes/checkPermission';
 import { inboxRouter } from './routes/inbox';
+import { preferencesRouter } from './routes/preferences';
 import { installRateLimit } from './middleware/rateLimit';
 import { registerNode, startHeartbeat, startExpirySweep } from './services/spacetime';
 
@@ -24,6 +24,7 @@ app.use('/v1/send', sendRouter);
 app.use('/v1/status', statusRouter);
 app.use('/v1/check-permission', checkPermissionRouter);
 app.use('/v1/inbox', inboxRouter);
+app.use('/v1/preferences', preferencesRouter);
 
 // Root — node info page
 app.get('/', (_req, res) => {
@@ -82,41 +83,6 @@ app.use((err: Error, _req: express.Request, res: express.Response, _next: expres
   res.status(500).json({ error: 'INTERNAL_ERROR', message: 'An unexpected error occurred' });
 });
 
-/**
- * CHI's whole claim is that no message is delivered unless the recipient's
- * declared rules allow it. With no REGISTRY_CONTRACT there are no declared
- * rules to read, so every check grants — the node serves, but it is not a
- * consent-first router. Running in that posture has to be chosen explicitly.
- */
-function assertConsentPosture(): void {
-  if (config.registry_contract) {
-    try {
-      fromBech32(config.registry_contract);
-      return;
-    } catch {
-      console.error('[startup] REGISTRY_CONTRACT is not a valid bech32 address. Refusing to start.');
-      process.exit(1);
-    }
-  }
-
-  if (!config.allow_no_registry) {
-    console.error(
-      '[startup] REGISTRY_CONTRACT is not set, so no consent can be enforced and every\n' +
-        '          permission check would trivially grant. Refusing to start.\n' +
-        '          Set REGISTRY_CONTRACT to the CosmWasm registry address, or set\n' +
-        '          CHI_ALLOW_NO_REGISTRY=true to run unenforced on purpose.'
-    );
-    process.exit(1);
-  }
-
-  console.warn(
-    '[startup] ⚠️  CONSENT ENFORCEMENT OFF — CHI_ALLOW_NO_REGISTRY=true and no\n' +
-      '          REGISTRY_CONTRACT is set. Every permission check will grant, and\n' +
-      '          /v1/health reports consent_enforcement: "none". Delivery is limited\n' +
-      '          to the agent-inbox channel.'
-  );
-}
-
 /** Every reducer checks its caller, so a node without a token cannot do anything. */
 function assertSpacetimeToken(): void {
   if (config.spacetimedb_token) return;
@@ -130,7 +96,6 @@ function assertSpacetimeToken(): void {
 }
 
 async function main() {
-  assertConsentPosture();
   assertSpacetimeToken();
 
   // Register this node with SpacetimeDB on startup
@@ -147,7 +112,6 @@ async function main() {
   app.listen(config.port, () => {
     console.log(`[startup] ContactHI router node "${config.node_id}" listening on port ${config.port}`);
     console.log(`[startup] SpacetimeDB: ${config.spacetimedb_url} / db: ${config.spacetimedb_db}`);
-    console.log(`[startup] Registry contract: ${config.registry_contract || '(not configured)'}`);
   });
 }
 

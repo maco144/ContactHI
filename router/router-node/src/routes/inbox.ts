@@ -1,5 +1,6 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { config } from '../config';
+import { MAX_CLOCK_SKEW_MS } from '../middleware/validate';
 import { isSenderDid, isSignedBy } from '../middleware/verifySender';
 import { listInbox, markInboxRead, useRequest } from '../services/spacetime';
 
@@ -8,9 +9,6 @@ import { listInbox, markInboxRead, useRequest } from '../services/spacetime';
  * JSON object signed like an envelope, by the key in `recipient_did`.
  */
 export const inboxRouter = Router();
-
-/** How far `created_at` may be from this router's clock, in either direction. */
-const MAX_AGE_MS = 5 * 60_000;
 
 const withoutSlash = (url: string) => url.replace(/\/+$/, '');
 
@@ -57,7 +55,7 @@ function verifyOwner(action: string) {
         'signature must be the hex Ed25519 signature of this request by the key in recipient_did. ' +
         'See protocol-spec.md §6.6.');
     }
-    if (Math.abs(Date.now() - (body.created_at as number)) > MAX_AGE_MS) {
+    if (Math.abs(Date.now() - (body.created_at as number)) > MAX_CLOCK_SKEW_MS) {
       return refuse(400, 'REQUEST_EXPIRED',
         'created_at is more than 5 minutes from the time here. Sign a new request.');
     }

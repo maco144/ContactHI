@@ -1,11 +1,10 @@
 import { Router, Request, Response } from 'express';
 import { validateEnvelope, ChiEnvelope } from '../middleware/validate';
 import { verifySender } from '../middleware/verifySender';
-import { checkPermission, getPreferences } from '../services/registry';
 import { checkSender } from '../services/nullcone';
 import { getAck, submitMessage, updateAck } from '../services/spacetime';
 import { deliver, Channel } from '../services/delivery';
-import { enforceRateLimit } from '../services/rateLimit';
+import { checkPermissionWithRateLimit } from '../services/rateLimit';
 
 export const sendRouter = Router();
 
@@ -40,34 +39,30 @@ sendRouter.post('/', validateEnvelope, verifySender, async (req: Request, res: R
   // ------------------------------------------------------------------
 
   // ------------------------------------------------------------------
-  // Step 4: Query on-chain preference registry
+  // Step 4: The recipient's signed preferences and the rate limit they set
   // ------------------------------------------------------------------
-  let permissionResult;
+  let decision;
   try {
-    permissionResult = await checkPermission(
-      sender_did,
-      sender_type,
-      recipient_did,
-      intent
-    );
+    decision = await checkPermissionWithRateLimit(sender_did, sender_type, recipient_did, intent);
   } catch (err) {
-    console.error('[send] Registry error:', err);
+    console.error('[send] No consent decision:', err);
     return res.status(503).json({
       error: 'REGISTRY_UNAVAILABLE',
-      message: 'Could not query preference registry. Try again shortly.',
+      message: 'Could not read the recipient\'s preferences. Try again shortly.',
     });
   }
 
   // ------------------------------------------------------------------
   // Step 5: Permission denied
   // ------------------------------------------------------------------
-  if (!permissionResult.granted) {
+  const { permission, rate } = decision;
+  if (!permission.granted) {
     console.log(
-      `[send] DENIED message_id=${message_id} reason=${permissionResult.reason}`
+      `[send] DENIED message_id=${message_id} reason=${permission.reason}`
     );
     return res.status(403).json({
       error: 'PERMISSION_DENIED',
-      reason: permissionResult.reason,
+      reason: permission.reason,
       message_id,
     });
   }
@@ -78,7 +73,6 @@ sendRouter.post('/', validateEnvelope, verifySender, async (req: Request, res: R
   // Checked before the message is written, so a refused send leaves no row —
   // otherwise the refusal would itself count against the sender's next window.
   // ------------------------------------------------------------------
-  const rate = await enforceRateLimit(permissionResult, sender_did, recipient_did);
   if (!rate.allowed) {
     // The message that used up the limit may be this one, sent again.
     if (await getAck(message_id).catch(() => null)) return refuseDuplicate(res, message_id);
@@ -121,9 +115,12 @@ sendRouter.post('/', validateEnvelope, verifySender, async (req: Request, res: R
   // ------------------------------------------------------------------
   // Step 8: Write message to SpacetimeDB
   // ------------------------------------------------------------------
+  // From here on the recipient has one name, however the sender wrote it. The
+  // signature is checked already; it covers the DID as the sender wrote it.
+  const message: ChiEnvelope = { ...envelope, recipient_did: permission.recipient_did };
   let isNew: boolean;
   try {
-    isNew = await submitMessage(envelope);
+    isNew = await submitMessage(message);
   } catch (err) {
     console.error('[send] SpacetimeDB submitMessage failed:', err);
     // It may have been recorded all the same (a timeout), and then its
@@ -140,17 +137,11 @@ sendRouter.post('/', validateEnvelope, verifySender, async (req: Request, res: R
   // ------------------------------------------------------------------
   // Step 9: Route to delivery channels
   // ------------------------------------------------------------------
-  const allowedChannels = (permissionResult.allowed_channels ?? ['agent-inbox']) as Channel[];
-
-  // Fetch full preferences for channel endpoint data (FCM token, phone, etc.)
-  let prefs = null;
-  try {
-    prefs = await getPreferences(recipient_did);
-  } catch {
-    // Non-fatal — delivery will proceed with available channels
-  }
-
-  const deliveryResult = await deliver(allowedChannels, prefs, envelope);
+  const deliveryResult = await deliver(
+    permission.allowed_channels as Channel[],
+    { webhook_url: permission.webhook_url },
+    message
+  );
 
   // ------------------------------------------------------------------
   // Step 10: Update ack in SpacetimeDB
