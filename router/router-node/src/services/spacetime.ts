@@ -36,6 +36,18 @@ export interface SpacetimeAck {
   updated_at: number;
 }
 
+export interface InboxEntry {
+  message_id: string;
+  sender_did: string;
+  sender_type: string;
+  intent: string;
+  payload_type: string;
+  /** JSON text, not decoded: a payload that cannot be must not block the page. */
+  payload_json: string;
+  created_at: number;
+  read: boolean;
+}
+
 // ---------------------------------------------------------------------------
 // Low-level HTTP helpers
 // ---------------------------------------------------------------------------
@@ -73,6 +85,16 @@ async function post(path: string, contentType: string, body: string): Promise<st
 /** Call a reducer (empty response) or a procedure (JSON return value). */
 function callFunction(name: string, args: unknown[]): Promise<string> {
   return post(`call/${name}`, 'application/json', JSON.stringify(args));
+}
+
+/**
+ * Call a procedure that returns a Result, which arrives positionally:
+ * `[0, value]` for Ok, `[1, reason]` for Err.
+ */
+async function callProcedure<T>(name: string, args: unknown[]): Promise<T> {
+  const [tag, value] = JSON.parse(await callFunction(name, args)) as [number, unknown];
+  if (tag !== 0) throw new Error(`SpacetimeDB ${name} refused: ${value}`);
+  return value as T;
 }
 
 interface SqlStatementResult {
@@ -215,12 +237,7 @@ export async function countMessagesInWindow(
   const windowStart = Math.floor(Date.now() / periodMs) * periodMs;
 
   // `messages` is private, so the module does the counting.
-  // A procedure's Result is positional: `[0, value]` for Ok, `[1, reason]` for Err.
-  const [tag, value] = JSON.parse(
-    await callFunction('count_messages_since', [sender_did, recipient_did, windowStart])
-  ) as [number, unknown];
-  if (tag !== 0) throw new Error(`SpacetimeDB count_messages_since refused: ${value}`);
-  return Number(value);
+  return Number(await callProcedure('count_messages_since', [sender_did, recipient_did, windowStart]));
 }
 
 /**
@@ -228,12 +245,7 @@ export async function countMessagesInWindow(
  * Called on startup and periodically as a heartbeat.
  */
 export async function registerNode(): Promise<void> {
-  // Build the public endpoint URL from the configured port.
-  // In production, set NODE_ENDPOINT_URL explicitly.
-  const endpointUrl =
-    process.env.NODE_ENDPOINT_URL ?? `http://localhost:${config.port}`;
-
-  await callFunction('register_node', [config.node_id, endpointUrl]);
+  await callFunction('register_node', [config.node_id, config.endpoint_url]);
 }
 
 /**
@@ -259,6 +271,40 @@ export async function writeToAgentInbox(
     JSON.stringify(message.payload),
     message.created_at,
   ]);
+}
+
+/** Record a verified request's signature. False when it was used before. */
+export function useRequest(signature: string): Promise<boolean> {
+  return callProcedure('use_request', [signature]);
+}
+
+/**
+ * One page of a recipient's inbox, oldest first. `after` is the message_id the
+ * previous page ended with, or '' for the first page. Null when this recipient
+ * has no message `after`.
+ */
+export async function listInbox(
+  recipient_did: string,
+  unread_only: boolean,
+  after: string
+): Promise<{ messages: InboxEntry[]; has_more: boolean } | null> {
+  // Positional, in the order of `InboxPage` and `AgentInboxEntry` in lib.rs.
+  const page = unwrapOption(
+    await callProcedure('list_inbox', [recipient_did, unread_only, after])
+  ) as [unknown[][], boolean] | null;
+  if (!page) return null;
+  const [rows, has_more] = page;
+  const messages = rows.map((row) => {
+    const [message_id, , sender_did, sender_type, intent, payload_type, payload_json, created_at, read] =
+      row as [string, string, string, string, string, string, string, number, boolean];
+    return { message_id, sender_did, sender_type, intent, payload_type, payload_json, created_at, read };
+  });
+  return { messages, has_more };
+}
+
+/** Mark an inbox message read. False when this recipient has no such message. */
+export function markInboxRead(recipient_did: string, message_id: string): Promise<boolean> {
+  return callProcedure('mark_inbox_read', [recipient_did, message_id]);
 }
 
 // ---------------------------------------------------------------------------

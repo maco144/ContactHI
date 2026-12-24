@@ -118,14 +118,14 @@ contract is the open item.**
 - Every reducer and procedure accepts only identities listed in `authorized_routers`; the
   router sends its token (`SPACETIMEDB_TOKEN`) on every request
 - `acks` and `router_nodes` are public (delivery tracking, peer discovery). `messages`,
-  `message_threads`, `agent_inbox`, `preference_cache` and `authorized_routers` are private:
+  `message_threads`, `agent_inbox`, `used_requests`, `preference_cache` and `authorized_routers` are private:
   over SQL only the database owner can read them
 - The owner adds and removes routers with `spacetime sql` — steps in
   `router/router-node/README.md`. There is no reducer for it: a module cannot look up its
   owner, and `init` does not run when an existing database is updated
 - Nodes heartbeat every 60s; stale after 5min
 - Tables: `messages`, `message_threads`, `acks`, `preference_cache`, `router_nodes`, `agent_inbox`,
-  `authorized_routers`
+  `used_requests`, `authorized_routers`
 
 **Engine and ABI (learned the hard way, 2026-09-01):**
 - `Cargo.toml` pins `spacetimedb = "=2.0.4"` to match the engine byte for byte. `"2.0"`
@@ -186,6 +186,8 @@ Router tries channels in the order declared in the recipient's preference rules.
 | `POST` | `/v1/send` | Submit CHI envelope |
 | `POST` | `/v1/check-permission` | Dry-run the consent + rate-limit decision |
 | `GET` | `/v1/status/:message_id` | Poll delivery status |
+| `POST` | `/v1/inbox/list` | A recipient lists its own agent inbox (signed) |
+| `POST` | `/v1/inbox/read` | A recipient marks one message read (signed) |
 | `GET` | `/v1/health` | Node health + capabilities |
 | `GET` | `/` | Root info page |
 
@@ -195,12 +197,21 @@ sender at its ceiling comes back `allowed: false` with `reason:
 'RATE_LIMIT_EXCEEDED'` — saying otherwise here only to refuse at `/v1/send` is the
 worse answer.
 
-With a registry configured, both endpoints **fail closed**: no usable answer within 8s
+`/v1/inbox/*` (`routes/inbox.ts`) takes requests signed by the key in `recipient_did`, with an
+`action`, the `router` it is meant for (`NODE_ENDPOINT_URL`) and a `created_at` within 5 minutes. Each works once: the module keeps used signatures
+in `used_requests`, because routers are stateless. Only `did:chi:<public key>` recipients can
+read; a `did:chi:cosmos1…` recipient holds no Ed25519 key.
+
+With a registry configured, `/v1/send` and `/v1/check-permission` **fail closed**: no usable answer within 8s
 (unreachable RPC, nonexistent contract, unexpected response) is 503 `REGISTRY_UNAVAILABLE`
 and nothing is stored. A recipient that is not an account address on the registry's chain is
 denied with `INVALID_RECIPIENT`. `/v1/health` reports `registry.consent_enforcement` as
 `on-chain` only if the latest permission query succeeded within 5 minutes, else `unverified`
 (`none` without a registry).
+
+Answers are cached for 5 minutes in a `TtlCache` (`services/ttlCache.ts`), which holds a fixed
+number of entries and drops the oldest first. A missing entry means asking the registry again,
+never a grant.
 
 ⚠️ The SDK has called this endpoint since it was written; the router did not serve it
 until 2026-09-02, so every `client.checkPermission()` aimed at a router 404'd.
@@ -212,6 +223,7 @@ until 2026-09-02, so every `client.checkPermission()` aimed at a router 404'd.
 - `version` must be `"1.0"`
 - `message_id`, `sender_did`, `recipient_did`, `intent`, `payload`, `payload_type`, `created_at`, `ttl_seconds`, `signature` — all required
 - `sender_did` must be `did:chi:<64 lowercase hex>`; `recipient_did` must start with `"did:"`
+  and have at most 256 characters (`/v1/check-permission` applies the same limit)
 - `sender_type` ∈ Entity Identity codes `{CA, LM, GN, AA, RB, DR, VH, US, CP, HS}` — the on-chain vocabulary (spec §4.3)
 - `intent` format: `^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$`, and the namespace MUST be a registry Intent class (`inform|collect|authorize|escalate|result`) — an intent that cannot match a rule is rejected rather than silently dropped
 - `ttl_seconds`: 1–604800 (7 days)
@@ -231,7 +243,8 @@ returns 409 `DUPLICATE_MESSAGE` without delivering or touching the first ack.
 | `NODE_ID` | `contacthi-node-local` | Must be unique in federation |
 | `REGISTRY_CONTRACT` | — | **Required** — CosmWasm bech32 address. None deployed yet |
 | `CHI_ALLOW_NO_REGISTRY` | `false` | `true` to run unenforced on purpose; without it the node refuses to start when `REGISTRY_CONTRACT` is empty |
-| `NODE_ENDPOINT_URL` | `http://localhost:$PORT` | Advertised in `router_nodes` |
+| `NODE_ENDPOINT_URL` | `http://localhost:$PORT` | Advertised in `router_nodes`; inbox requests must name it, so set the public URL |
+| `TRUSTED_PROXIES` | `loopback` | Proxies whose `X-Forwarded-For` is believed by the per-IP limit (addresses or CIDR, comma-separated) |
 | `COSMOS_RPC` | `https://rpc.cosmos.directory/cosmoshub` | |
 | `SPACETIMEDB_URL` | `http://localhost:3000` | |
 | `SPACETIMEDB_DB` | `contacthi` | |
@@ -333,9 +346,12 @@ Exit 1 on any FAIL. `created_at` is Unix **milliseconds** — an ISO string is a
   fail 3–4 tests. If you change consent logic and nothing goes red, the test
   you need does not exist yet.
 - `scripts/test-spacetime.sh` runs the module and the router against a throwaway local
-  engine: caller checks on every reducer, table access, send → status. Run it when you
-  change either side; a new reducer must be added to its `CALLS` list or it fails
-- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 27 tests):
+  engine: caller checks on every reducer and procedure, table access, send → status → inbox. Run it when you
+  change either side; a new reducer or procedure must be added to its `CALLS` or `PROCEDURES` list or it fails
+- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 49 tests):
   `consent.test.ts` runs a real router process against a fake chain RPC and a fake SpacetimeDB;
-  `send.test.ts` checks sender signatures on `/v1/send` with envelopes from the SDK
+  `send.test.ts` checks sender signatures on `/v1/send` with envelopes from the SDK;
+  `rateLimit.test.ts` checks which address the per-IP limit counts;
+  `cache.test.ts` checks that the registry caches stay at their cap;
+  `inbox.test.ts` checks who may read an inbox
 - All SDK tests mock CosmWasm and SpacetimeDB HTTP calls (no live chain required)

@@ -218,10 +218,29 @@ test('required field that is not a string: 400', async () => {
 test('sender_did that is not a public key: 400 on send and check-permission', async () => {
   const envelope = await signed();
   const did = envelope.sender_did;
-  for (const sender_did of ['did:chi:cosmos1sender', did.toUpperCase(), `${did}#AA`, `${did}\n`]) {
+  const invalid = [
+    'did:chi:cosmos1sender', did.toUpperCase(), `${did}#AA`, `${did}\n`, did + 'a'.repeat(500_000),
+  ];
+  for (const sender_did of invalid) {
     await refused({ ...envelope, sender_did }, 'INVALID_DID');
     const res = await post('/v1/check-permission', { ...envelope, sender_did });
     assert.deepEqual([res.status, res.body.error], [400, 'INVALID_DID']);
   }
   assert.equal((await post('/v1/check-permission', envelope)).body.allowed, true);
+});
+
+test('recipient_did over 256 characters: 400 on send and check-permission', async () => {
+  const to = async (length: number) => {
+    const recipient_did = 'did:chi:'.padEnd(length, 'a');
+    return signEnvelope({ ...(await signed()), recipient_did }, KEY);
+  };
+  for (const length of [257, 500_000]) {
+    const envelope = await to(length);
+    await refused(envelope, 'INVALID_DID');
+    const res = await post('/v1/check-permission', envelope);
+    assert.deepEqual([res.status, res.body.error], [400, 'INVALID_DID']);
+  }
+  const longest = await to(256);
+  assert.equal((await post('/v1/check-permission', longest)).body.allowed, true);
+  assert.equal((await post('/v1/send', longest)).status, 202);
 });

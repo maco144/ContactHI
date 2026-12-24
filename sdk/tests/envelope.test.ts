@@ -385,6 +385,8 @@ describe('validateEnvelope', () => {
   it('returns false when a DID is not did:-prefixed', () => {
     const env = createEnvelope(makeBaseParams())
     expect(validateEnvelope({ ...env, recipient_did: 'cosmos1nope' })).toBe(false)
+    expect(validateEnvelope({ ...env, recipient_did: 'did:chi:'.padEnd(256, 'a') })).toBe(true)
+    expect(validateEnvelope({ ...env, recipient_did: 'did:chi:'.padEnd(257, 'a') })).toBe(false)
   })
 
   it('returns false for a plain string', () => {

@@ -1,6 +1,7 @@
 import { CosmWasmClient } from '@cosmjs/cosmwasm-stargate';
 import { fromBech32 } from '@cosmjs/encoding';
 import { config } from '../config';
+import { TtlCache } from './ttlCache';
 
 /**
  * CosmWasm preference-registry client.
@@ -135,14 +136,15 @@ function mapChannels(channels: ChainChannel[] | undefined): string[] {
 // Client + cache
 // ---------------------------------------------------------------------------
 
-interface CacheEntry<T> {
-  value: T;
-  expires: number;
-}
-
-const prefCache = new Map<string, CacheEntry<HumanPreferences | null>>();
-const permCache = new Map<string, CacheEntry<PermissionResult>>();
 const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+
+// Anyone can create sender DIDs without limit, so the caches need one.
+export const MAX_CACHED_PERMISSIONS = 10_000;
+export const MAX_CACHED_PREFERENCES = 1_000; // a profile can be much larger than a decision
+
+const permCache = new TtlCache<PermissionResult>(CACHE_TTL_MS, MAX_CACHED_PERMISSIONS);
+/** `null`: the recipient has no profile. */
+const prefCache = new TtlCache<HumanPreferences | null>(CACHE_TTL_MS, MAX_CACHED_PREFERENCES);
 
 let cosmClient: CosmWasmClient | null = null;
 
@@ -197,21 +199,19 @@ export async function getPreferences(recipient_did: string): Promise<HumanPrefer
   if (!address) return null;
 
   const cached = prefCache.get(address);
-  if (cached && Date.now() < cached.expires) {
-    return cached.value;
-  }
+  if (cached !== undefined) return cached;
 
   try {
     const result = (await queryRegistry({
       get_preferences: { address },
     })) as HumanPreferences | null;
 
-    prefCache.set(address, { value: result, expires: Date.now() + CACHE_TTL_MS });
+    prefCache.set(address, result);
     return result;
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
     if (msg.includes('not found') || msg.includes('unknown address')) {
-      prefCache.set(address, { value: null, expires: Date.now() + CACHE_TTL_MS });
+      prefCache.set(address, null);
       return null;
     }
     console.error('[registry] CosmWasm query failed:', msg);
@@ -268,9 +268,7 @@ export async function checkPermission(
 
   const cacheKey = `${sender_did}|${entityCode}|${recipientAddress}|${chainIntent}`;
   const cached = permCache.get(cacheKey);
-  if (cached && Date.now() < cached.expires) {
-    return cached.value;
-  }
+  if (cached) return cached;
 
   let response: ChainPermissionResponse;
   try {
@@ -305,7 +303,7 @@ export async function checkPermission(
         reason: response.reason ?? 'DEFAULT_BLOCK',
       };
 
-  permCache.set(cacheKey, { value: result, expires: Date.now() + CACHE_TTL_MS });
+  permCache.set(cacheKey, result);
   return result;
 }
 
