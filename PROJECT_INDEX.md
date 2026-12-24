@@ -4,9 +4,9 @@ Generated: 2026-09-06
 
 ## Overview
 
-**ContactHI** is an open-source implementation of the **CHI/1.0 protocol** — a consent-first, asynchronous agent-to-human communication protocol for the agentic era. AI agents query on-chain preference registries to determine if they're allowed to contact a human, then route messages through a federated network of router nodes.
+**ContactHI** is an open-source implementation of the **CHI/1.0 protocol** — a consent-first, asynchronous agent-to-human communication protocol for the agentic era. AI agents send messages through a federated network of router nodes, and the router checks the preferences that the recipient signed before it delivers.
 
-**Core principle**: Humans declare reachability preferences on-chain before any agent may send a message. No message is delivered unless the human's declared rules explicitly allow it.
+**Core principle**: Recipients register signed preferences before any agent may send a message. No message is delivered unless the human's declared rules explicitly allow it.
 
 ---
 
@@ -15,7 +15,7 @@ Generated: 2026-09-06
 ```
 ContactHI/
 ├── protocol-spec.md              # Full CHI/1.0 wire spec (55KB)
-├── contracts/                    # CosmWasm smart contract (Rust)
+├── contracts/                    # CosmWasm smart contract (Rust), never deployed, not used
 │   └── src/
 │       ├── contract.rs           # execute/query/instantiate handlers
 │       ├── msg.rs                # Message types (Execute, Query)
@@ -29,9 +29,9 @@ ContactHI/
 │   │   └── src/
 │   │       ├── index.ts          # Server entry point
 │   │       ├── config.ts         # Environment config
-│   │       ├── routes/           # send, status, health, check-permission
+│   │       ├── routes/           # send, preferences, status, health, check-permission, inbox
 │   │       ├── middleware/       # Envelope validation + per-IP rate limiting
-│   │       └── services/         # registry, delivery, rateLimit, spacetime, nullcone
+│   │       └── services/         # preferences, delivery, rateLimit, spacetime, nullcone
 │   └── spacetimedb-module/       # SpacetimeDB reducer module (Rust, 2.0.4)
 │       └── src/lib.rs            # Tables and reducers
 ├── sdk/                          # @contacthi/sdk (TypeScript)
@@ -52,7 +52,7 @@ ContactHI/
 │       └── shared/               # types, storage, message passing
 └── web/
     ├── chi-codes/index.html      # Developer landing (chi.codes)
-    └── chi-contact/index.html    # User preference registration (chi.contact)
+    └── chi-contact/index.html    # Page for recipients (chi.contact)
 ```
 
 ---
@@ -72,7 +72,7 @@ ContactHI/
 ## 📦 Core Modules
 
 ### contracts/src/contract.rs
-CosmWasm smart contract handling on-chain preference registration.
+CosmWasm smart contract for on-chain preference registration. **Never deployed and not used**: the router enforces signed records instead.
 - **Execute**: `RegisterPreferences`, `UpdatePreferences`, `AddRule`, `RemoveRule`, `BlockSender`, `UnblockSender`
 - **Query**: `CheckPermission`, `GetPreferences`, `IsBlocked`
 - Rule priority: exact sender_type+intent → exact sender_type+Any → Any+exact intent → Any+Any → default_policy
@@ -85,26 +85,27 @@ CosmWasm smart contract handling on-chain preference registration.
 
 ### router/router-node/src/routes/send.ts
 `POST /v1/send` — Primary message submission endpoint.
-- Validates CHI envelope and sender signature → queries preference registry → checks Nullcone threat feed → delivers via channel → writes ack to SpacetimeDB
-- Returns 202 (delivered/pending/failed), 400 (invalid envelope or signature), 403 (blocked), 409 (repeated message_id), 429 (rate limited), 503 (no decision from the registry)
+- Validates CHI envelope and sender signature → checks the recipient's signed preferences and rate limit → checks Nullcone threat feed → delivers via channel → writes ack to SpacetimeDB
+- Returns 202 (delivered/pending/failed), 400 (invalid envelope or signature), 403 (blocked), 409 (repeated message_id), 429 (rate limited), 503 (preferences could not be read)
 
-### router/router-node/src/services/registry.ts
-Queries CosmWasm preference registry to check if sender is allowed to contact recipient.
-Fails closed: no usable answer throws, and the routes return 503 `REGISTRY_UNAVAILABLE`.
+### router/router-node/src/services/preferences.ts
+The consent decision: reads the recipient's signed record, verifies the signature on every read,
+applies the rules. `canonicalRecipient()` gives every spelling of a recipient one DID. No record or a
+bad signature is refused; a failed lookup throws, and the routes return 503 `REGISTRY_UNAVAILABLE`.
+
+### router/router-node/src/routes/preferences.ts
+`POST /v1/preferences`: a recipient registers or replaces its signed record. Older records are refused.
 
 ### router/router-node/src/services/rateLimit.ts
-Where declared rate limits are actually enforced. `enforceRateLimit()` counts rows in the
-SpacetimeDB `messages` table against the policy the registry returned;
+Counts rows in the SpacetimeDB `messages` table against the matched rule's limit.
 `checkPermissionWithRateLimit()` is the single code path shared by `/v1/send` and
 `/v1/check-permission`, so the two cannot drift into disagreeing. The check runs **before**
-the message is recorded, so a refusal does not consume the sender's own allowance. **Fails
-open** when SpacetimeDB is unreachable — a storage outage must not become a total delivery
-block.
+the message is recorded, so a refusal does not consume the sender's own allowance. When
+the count fails, the message is refused with 503.
 
 ### router/router-node/src/routes/checkPermission.ts
 `POST /v1/check-permission` — ask the router whether a send would be accepted, without
-sending. The SDK has called this since it was written; the router did not serve it until
-2026-09-02, so `client.checkPermission()` against a router 404'd.
+sending.
 
 ### router/router-node/src/routes/inbox.ts
 `POST /v1/inbox/list` and `/v1/inbox/read` — a recipient reads its own agent inbox. Each request
@@ -127,11 +128,11 @@ public key in the DID; `verifySender` applies it to `/v1/send` (400 `SIGNATURE_I
 `didFromPrivateKey()`, `createEnvelope()`, `signEnvelope()` (Ed25519), `verifyEnvelope()`, `validateEnvelope()`, `isExpired()`.
 
 ### router/spacetimedb-module/src/lib.rs
-SpacetimeDB tables: **messages**, **message_threads**, **acks**, **preference_cache**, **router_nodes**,
+SpacetimeDB tables: **messages**, **message_threads**, **acks**, **preferences**, **preference_cache** (not used), **router_nodes**,
 **agent_inbox**, **used_requests**, **authorized_routers**. Only `acks` and `router_nodes` are public.
 Reducers: `submit_message`, `update_ack`, `cache_preferences`, `register_node`,
-`write_agent_inbox`, `expire_messages`. Procedures: `count_messages_since`, `use_request`,
-`list_inbox`, `mark_inbox_read`.
+`write_agent_inbox`, `expire_messages`. Procedures: `count_messages_since`,
+`put_preferences`, `get_preferences`, `use_request`, `list_inbox`, `mark_inbox_read`.
 All of them accept only callers listed in `authorized_routers`.
 
 ⚠️ **Pinned to `spacetimedb = "=2.0.4"`** to match the engine on rising exactly. Do not
@@ -153,6 +154,7 @@ it in `src/background/service-worker.ts`, and listing it in `PROVIDERS` in
 | Method | Path | Purpose |
 |--------|------|---------|
 | `POST` | `/v1/send` | Submit a CHI envelope |
+| `POST` | `/v1/preferences` | A recipient registers its preferences (signed) |
 | `POST` | `/v1/check-permission` | Dry-run the consent + rate-limit decision |
 | `GET` | `/v1/status/:message_id` | Poll delivery status |
 | `POST` | `/v1/inbox/list` | A recipient lists its own agent inbox (signed) |
@@ -160,8 +162,8 @@ it in `src/background/service-worker.ts`, and listing it in `PROVIDERS` in
 | `GET` | `/v1/health` | Liveness + capabilities (**not** a dependency check) |
 | `GET` | `/` | Root info page |
 
-⚠️ A 200 from `/v1/health` means the process is up and nothing more — it queries neither
-SpacetimeDB nor the registry. Smoke-test the real path instead: `POST /v1/send` →
+⚠️ A 200 from `/v1/health` means the process is up and nothing more — it queries no
+database. Smoke-test the real path instead: `POST /v1/send` →
 `202 delivered` → `GET /v1/status/{id}` → `delivered` with a non-null `channel_used`.
 
 ---
@@ -171,24 +173,17 @@ SpacetimeDB nor the registry. Smoke-test the real path instead: `POST /v1/send` 
 | File | Purpose |
 |------|---------|
 | `contracts/Cargo.toml` | Contract deps: cosmwasm-std 1.5, cw-storage-plus 1.2 |
-| `router/router-node/package.json` | Router deps: express 4.18, @cosmjs/cosmwasm-stargate 0.32 |
+| `router/router-node/package.json` | Router deps: express 4.18, node-fetch 3.3 |
 | `router/router-node/Dockerfile` | Multi-stage Docker build (node:22-alpine) |
-| `sdk/package.json` | SDK deps: @noble/ed25519 2.0, @cosmjs/cosmwasm-stargate 0.32 |
+| `sdk/package.json` | SDK deps: @noble/ed25519 2.0, uuid 9.0 |
 | `sdk/tsconfig.json` | TypeScript 5 config |
 | `extension/manifest.json` | MV3 manifest — Gmail + all-urls content scripts, HF host perms |
 | `extension/build.mjs` | esbuild bundler (`npm run build` / `watch`) |
 
-**Required env vars for router**: `REGISTRY_CONTRACT` (CosmWasm address). The router
-**refuses to start** without it unless `CHI_ALLOW_NO_REGISTRY=true` is set — with no
-registry there are no declared rules to read, so every permission check trivially grants
-and the node is not consent-first. In that posture delivery is limited to `agent-inbox`,
-every ungoverned grant is logged, and `/v1/health` reports
-`registry.consent_enforcement: "none"`.
+**Required env var for router**: `SPACETIMEDB_TOKEN` (this router's identity token); the router
+refuses to start without it. Consent has no setting: the router always enforces it.
 
-`SPACETIMEDB_TOKEN` (this router's identity token) is required too; the router refuses to
-start without it.
-
-**Optional env vars**: `PORT`, `NODE_ID`, `TRUSTED_PROXIES`, `COSMOS_RPC`, `SPACETIMEDB_URL`, `SPACETIMEDB_DB`, `NULLCONE_URL`, `NODE_ENDPOINT_URL`, `FCM_KEY`, `TWILIO_*`, `SMTP_*`
+**Optional env vars**: `PORT`, `NODE_ID`, `TRUSTED_PROXIES`, `SPACETIMEDB_URL`, `SPACETIMEDB_DB`, `NULLCONE_URL`, `NODE_ENDPOINT_URL`, `FCM_KEY`, `TWILIO_*`, `SMTP_*`
 
 ---
 
@@ -197,7 +192,7 @@ start without it.
 | File | Contents |
 |------|---------|
 | `protocol-spec.md` | Full CHI/1.0 wire format, semantics, error codes, entity types |
-| `contracts/README.md` | Contract deployment and usage guide |
+| `contracts/README.md` | The contract that is not in use |
 | `router/router-node/README.md` | Router setup and API reference |
 | `sdk/README.md` | SDK quick-start and API docs |
 
@@ -209,15 +204,16 @@ start without it.
 |------|------|---------|
 | `contracts/src/tests.rs` | 31 | Rule priority, default policy, blocklist, owner-only writes (`cargo test`) |
 | `sdk/tests/envelope.test.ts` | 52 | didFromPrivateKey, createEnvelope, signEnvelope, verifyEnvelope, validateEnvelope |
-| `sdk/tests/client.test.ts` | 31 | ChiClient — send, checkPermission, waitForAck |
-| `sdk/tests/preferences.test.ts` | 25 | PreferencesManager — register, get, block/unblock |
+| `sdk/tests/client.test.ts` | 33 | ChiClient — send, checkPermission, waitForAck |
+| `sdk/tests/preferences.test.ts` | 10 | signPreferences, PreferencesManager |
 | `sdk/tests/setup.ts` | — | Jest global setup |
-| `router/router-node/tests/consent.test.ts` | 13 | Registry outage, denial, malformed recipient, health claims, invalid bodies are rate-limited (`npm test`) |
+| `router/router-node/tests/consent.test.ts` | 11 | No record, bad signature, failed lookup, one limit for every spelling, health claims (`npm test`) |
+| `router/router-node/tests/preferences.test.ts` | 11 | Registration (forged, altered, older, malformed) and rule matching (`npm test`) |
 | `router/router-node/tests/send.test.ts` | 11 | Sender signature and DID checks on `/v1/send`, with envelopes from the SDK (`npm test`) |
 | `router/router-node/tests/rateLimit.test.ts` | 3 | Which address the per-IP limit counts (`npm test`) |
-| `router/router-node/tests/cache.test.ts` | 4 | Registry caches stay at their cap; an evicted entry is asked for again (`npm test`) |
+| `router/router-node/tests/cache.test.ts` | 2 | `TtlCache` stays at its cap (`npm test`) |
 
-The consent tests drive a real router process against a fake chain RPC and SpacetimeDB.
+The consent tests drive a real router process against a fake SpacetimeDB.
 `scripts/test-spacetime.sh` runs the router against a local engine.
 
 ⚠️ `cargo test` on zero tests prints `test result: ok`. The contract had no tests at all
@@ -232,7 +228,6 @@ you change consent logic and nothing goes red, the test you need does not exist 
 
 | Package | Version | Purpose |
 |---------|---------|---------|
-| `@cosmjs/cosmwasm-stargate` | 0.32 | CosmWasm contract queries |
 | `@noble/ed25519` | 2.0 | Ed25519 envelope signing |
 | `express` | 4.18 | Router HTTP server |
 | `cosmwasm-std` | 1.5 | Rust CosmWasm contract SDK |
@@ -247,7 +242,7 @@ you change consent logic and nothing goes red, the test you need does not exist 
 |---|---|---|
 | `chi.delivery` | Router node, :8016 | `chi-router` container, host network, on **rising** (`45.77.104.159`) |
 | `chi.codes` | Static dev landing | `/opt/services/contacthi/chi-codes` |
-| `chi.contact` | Static preference UI | `/opt/services/contacthi/chi-contact` |
+| `chi.contact` | Static page for recipients | `/opt/services/contacthi/chi-contact` |
 
 - Compose + env: `/opt/services/contacthi/router/docker-compose.prod.yml` and `.env`
 - Build source on the box: `~/ContactHI-build/router-node` (rsynced; the durable fix is
@@ -268,11 +263,12 @@ you change consent logic and nothing goes red, the test you need does not exist 
 ## 🏗️ Protocol Flow
 
 ```
-Agent                    Router Node              Registry (CosmWasm)
+Agent                    Router Node                 SpacetimeDB
   │── POST /v1/send ────►│                              │
-  │   (CHI envelope)     │── CheckPermission ──────────►│
-  │                      │◄── allowed + rate_limit ─────│
-  │                      │── count sends in window       (SpacetimeDB)
+  │   (CHI envelope)     │── recipient's preferences? ─►│
+  │                      │◄── signed record ────────────│
+  │                      │── check signature and rules  │
+  │                      │── count sends in window ────►│
   │                      │── Nullcone threat check      │
   │                      │── deliver via channel        │
   │                      │── write ack to SpacetimeDB   │
@@ -286,8 +282,8 @@ Agent                    Router Node              Registry (CosmWasm)
 
 ## 📝 Entity Types & Intents
 
-**EntityType** (`contracts/src/state.rs`, serialized verbatim): `CA` Conversational Agent, `LM` Language Model, `GN` Generative Model, `AA` Autonomous Agent, `RB` Robot, `DR` Drone, `VH` Vehicle, `US` Human User, `CP` Copilot, `HS` Hive/Swarm, plus `any` as the rule wildcard.
+**EntityType** (`middleware/validate.ts`): `CA` Conversational Agent, `LM` Language Model, `GN` Generative Model, `AA` Autonomous Agent, `RB` Robot, `DR` Drone, `VH` Vehicle, `US` Human User, `CP` Copilot, `HS` Hive/Swarm, plus `any` as the rule wildcard.
 
-**Intent**: `class.action` on the wire (e.g. `inform.shipping_update`). The class — `inform`, `collect`, `authorize`, `escalate`, `result` — is what the registry stores and matches rules against; the action is sender-defined. A router queries the chain with the class alone.
+**Intent**: `class.action` on the wire (e.g. `inform.shipping_update`). The class — `inform`, `collect`, `authorize`, `escalate`, `result` — is what rules match on; the action is sender-defined.
 
-**Channels**: `push`, `sms`, `email`, `webhook`, `in-app`, `agent-inbox` (the contract serializes the last two as `in_app` / `agent_inbox`).
+**Channels**: `push`, `sms`, `email`, `webhook`, `in-app`, `agent-inbox`.

@@ -95,7 +95,7 @@
   <h1>The DNS of<br/>human reachability.</h1>
   <p class="subtitle">
     CHI/1.0 is an open protocol for agent-to-human communication.
-    Humans declare their rules on-chain. Agents must query before sending.
+    Humans sign their own rules. Routers check them before delivering anything.
     Default policy: <strong style="color:var(--green)">BLOCK</strong>.
   </p>
   <div class="cta-row">
@@ -109,9 +109,9 @@
   <h2>// OVERVIEW</h2>
   <div class="cards">
     <div class="card">
-      <div class="card-title">Preference Registry</div>
-      <div class="card-desc">Humans declare contact rules on-chain (CosmWasm). No company controls it. Default: block all agents.</div>
-      <a href="#registry">→ Registry API</a>
+      <div class="card-title">Signed Preferences</div>
+      <div class="card-desc">Recipients sign their contact rules with their own key. The router checks the signature and enforces the rules. Default: block all agents.</div>
+      <a href="https://github.com/maco144/ContactHI/blob/main/protocol-spec.md#5-preference-registry" target="_blank">→ Preferences spec</a>
     </div>
     <div class="card">
       <div class="card-title">Message Envelope</div>
@@ -197,7 +197,7 @@ console.<span class="key">log</span>(result.status);</code></pre>
   <span class="key">"message_id"</span>: <span class="str">"&lt;uuid-v4&gt;"</span>,
   <span class="key">"sender_did"</span>: <span class="str">"did:chi:&lt;ed25519-public-key-hex&gt;"</span>,
   <span class="key">"sender_type"</span>: <span class="str">"AA"</span>,
-  <span class="key">"recipient_did"</span>: <span class="str">"did:chi:&lt;cosmos-address&gt;"</span>,
+  <span class="key">"recipient_did"</span>: <span class="str">"did:chi:&lt;recipient-public-key-hex&gt;"</span>,
   <span class="key">"intent"</span>: <span class="str">"inform.shipping_update"</span>,
   <span class="key">"priority"</span>: <span class="key">128</span>,
   <span class="key">"ttl_seconds"</span>: <span class="key">3600</span>,
@@ -214,7 +214,7 @@ console.<span class="key">log</span>(result.status);</code></pre>
   <div class="cards">
     <div class="card">
       <div class="card-title">protocol-spec.md</div>
-      <div class="card-desc">Full CHI/1.0 specification: identity, preference registry, message envelope, router node, delivery channels, ack protocol, error codes.</div>
+      <div class="card-desc">Full CHI/1.0 specification: identity, signed preferences, message envelope, router node, delivery channels, ack protocol, error codes.</div>
       <a href="https://github.com/maco144/ContactHI/blob/main/protocol-spec.md" target="_blank">→ Read the spec</a>
     </div>
     <div class="card">
@@ -234,18 +234,13 @@ console.<span class="key">log</span>(result.status);</code></pre>
   <div class="cards">
     <div class="card">
       <div class="card-title">@contacthi/sdk (TypeScript)</div>
-      <div class="card-desc">Full CHI/1.0 client. Envelope construction, ZK proof integration, registry queries, delivery status subscriptions.</div>
+      <div class="card-desc">Full CHI/1.0 client. Envelope construction, signed preferences, permission checks, delivery status subscriptions.</div>
       <a href="https://github.com/maco144/ContactHI/tree/main/sdk" target="_blank">→ GitHub</a>
     </div>
     <div class="card">
       <div class="card-title">Router Node</div>
       <div class="card-desc">Reference router implementation in Node.js. Run your own CHI-conformant router. Docker image available.</div>
       <a href="https://github.com/maco144/ContactHI/tree/main/router" target="_blank">→ GitHub</a>
-    </div>
-    <div class="card">
-      <div class="card-title">Contracts (CosmWasm)</div>
-      <div class="card-desc">Preference registry smart contract. Deployed on Cosmos testnet Q2 2026. Self-host or use the hosted registry.</div>
-      <a href="https://github.com/maco144/ContactHI/tree/main/contracts" target="_blank">→ GitHub</a>
     </div>
   </div>
 </div>

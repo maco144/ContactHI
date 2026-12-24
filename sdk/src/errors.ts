@@ -5,7 +5,7 @@
 /** All possible CHI error codes */
 export type ChiErrorCode =
   | 'PERMISSION_DENIED'       // recipient's preferences block this sender
-  | 'RECIPIENT_NOT_FOUND'     // recipient DID not registered on-chain
+  | 'RECIPIENT_NOT_FOUND'     // no such recipient
   | 'SENDER_PROOF_INVALID'    // ZK proof attached to envelope is invalid
   | 'SENDER_BLOCKLISTED'      // sender is on recipient's blocklist
   | 'RATE_LIMIT_EXCEEDED'     // sender has hit their rate limit for this recipient

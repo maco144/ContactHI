@@ -2,7 +2,6 @@
  * Tests for client.ts — ChiClient
  *
  * HTTP calls are mocked via jest's global fetch mock.
- * CosmWasm calls are mocked via jest.mock('@cosmjs/cosmwasm-stargate').
  */
 
 import { ChiClient } from '../src/client'
@@ -12,20 +11,6 @@ import { RouterError, ConfigError, TimeoutError, ChiError, SignatureError } from
 // ---------------------------------------------------------------------------
 // Mocks
 // ---------------------------------------------------------------------------
-
-const _cosmjsMocks = {
-  queryContractSmart: jest.fn(),
-}
-
-jest.mock('@cosmjs/cosmwasm-stargate', () => ({
-  CosmWasmClient: {
-    connect: jest.fn().mockResolvedValue({
-      queryContractSmart: (...args: unknown[]) =>
-        _cosmjsMocks.queryContractSmart(...args),
-    }),
-  },
-}))
-
 
 const mockFetch = jest.fn()
 global.fetch = mockFetch as unknown as typeof fetch
@@ -37,7 +22,8 @@ global.fetch = mockFetch as unknown as typeof fetch
 const ROUTER_URL = 'https://router.chi.test'
 /** The DID of TEST_PRIVATE_KEY */
 const SENDER_DID = 'did:chi:e734ea6c2b6257de72355e472aa05a4c487e6b463c029ed306df2f01b5636b58'
-const RECIPIENT_DID = 'did:chi:cosmos1recipient000000000000000000000'
+const RECIPIENT_KEY = 'b'.repeat(64)
+const RECIPIENT_DID = `did:chi:${RECIPIENT_KEY}`
 const TEST_PRIVATE_KEY = 'a'.repeat(64) // 32 bytes
 
 function makeClient(overrides?: Partial<ConstructorParameters<typeof ChiClient>[0]>) {
@@ -99,7 +85,7 @@ describe('ChiClient constructor', () => {
   it('exposes a preferences manager', () => {
     const client = makeClient()
     expect(client.preferences).toBeDefined()
-    expect(typeof client.preferences.get).toBe('function')
+    expect(typeof client.preferences.set).toBe('function')
   })
 })
 
@@ -174,20 +160,20 @@ describe('ChiClient.send()', () => {
     ).rejects.toMatchObject({ code: 'SIGNATURE_INVALID' })
   })
 
-  it('accepts a raw Cosmos address (non-DID) as recipient', async () => {
+  it('accepts a public key without did:chi: as recipient', async () => {
     mockFetch.mockResolvedValue(
       jsonResponse({ message_id: 'msg-raw', status: 'pending', router_timestamp: new Date().toISOString() })
     )
     const client = makeClient()
 
     await client.send({
-      to: 'cosmos1recipient000000000000000000000',
+      to: RECIPIENT_KEY,
       intent: 'inform.notice',
       content: 'Raw address recipient',
     })
 
     const body = JSON.parse(mockFetch.mock.calls[0][1].body)
-    expect(body.recipient_did).toBe('did:chi:cosmos1recipient000000000000000000000')
+    expect(body.recipient_did).toBe(RECIPIENT_DID)
   })
 
   it('passes reply_to and priority through to the envelope', async () => {
@@ -255,6 +241,13 @@ describe('ChiClient.send()', () => {
     }
 
     expect(err!.code).toBe('RECIPIENT_NOT_FOUND')
+  })
+
+  it.each(['SENDER_GLOBALLY_BLOCKED', 'SENDER_RULE_BLOCKED'])('throws SENDER_BLOCKLISTED on %s', async (reason) => {
+    mockFetch.mockResolvedValue(jsonResponse({ error: 'PERMISSION_DENIED', reason, message_id: 'm' }, 403))
+    await expect(
+      makeClient().send({ to: RECIPIENT_DID, intent: 'inform.notice', content: 'test' })
+    ).rejects.toMatchObject({ code: 'SENDER_BLOCKLISTED' })
   })
 
   it('throws ChiError RATE_LIMIT_EXCEEDED on 429', async () => {

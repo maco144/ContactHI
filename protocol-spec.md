@@ -9,7 +9,7 @@
 
 ## Abstract
 
-CHI/1.0 is an open, asynchronous agent-to-human communication protocol for the agentic era. It defines a universal primitive for AI agents, autonomous systems, and hybrid entities to contact humans through a consent-first model: humans declare their reachability preferences on-chain before any agent may send a message. Agents must query those preferences and receive permission before initiating contact. No message is delivered unless the human's declared rules explicitly allow it.
+CHI/1.0 is an open, asynchronous agent-to-human communication protocol for the agentic era. It defines a universal primitive for AI agents, autonomous systems, and hybrid entities to contact humans through a consent-first model: humans declare their reachability preferences, signed with their own key, before any agent may send a message. The router that receives a message checks those preferences before it delivers. No message is delivered unless the human's declared rules explicitly allow it.
 
 CHI/1.0 is not a messaging application, not an inbox, and not a notification service. It is the protocol layer beneath all of the above — the DNS of human reachability.
 
@@ -50,19 +50,19 @@ CHI/1.0 is built on a single philosophical premise: **humans set the rules first
 
 This inverts the incumbent model. Under CHI/1.0:
 
-1. A human registers a preference profile on-chain, declaring which types of senders may contact them, through which channels, at what frequency, and during which time windows.
-2. Before an agent sends any message, it must query the preference registry and receive an explicit permission grant.
-3. If no preference profile exists for a recipient, the default policy is `BLOCK`. Opt-in, not opt-out.
+1. A human signs and registers a preference record, declaring which types of senders may contact them, through which channels, at what frequency, and during which time windows.
+2. Before a router delivers any message, it checks the recipient's record: the signature first, then the rules.
+3. If no valid record exists for a recipient, the message is refused. Opt-in, not opt-out.
 4. Senders prove their type via zero-knowledge proofs using the Entity Identity system, so humans know what kind of entity is contacting them without the sender revealing its identity.
 
-This design means the preference registry is not a feature — it is the protocol's security boundary.
+This design means that checking preferences is not a feature — it is the protocol's security boundary.
 
 ### 1.3 Scope
 
 This specification defines:
 
 - DID formats for human recipients and agent senders
-- The on-chain preference registry data model and query interface (CosmWasm)
+- The signed preference record, and how routers store, check and apply it
 - The CHI/1.0 message envelope format
 - The router node API and routing behavior
 - Delivery channel adapters and selection logic
@@ -85,9 +85,9 @@ This specification does not define:
 
 **Sender**: Any entity submitting a CHI envelope. May be an AI agent, autonomous robot, enterprise software system, or human acting in a formal role. Senders are identified by DID and entity type.
 
-**Router Node**: An infrastructure operator that accepts CHI envelopes, validates them, queries the preference registry, and routes to delivery channels.
+**Router Node**: An infrastructure operator that accepts CHI envelopes, validates them, checks the recipient's preferences, and routes to delivery channels.
 
-**Preference Registry**: An on-chain CosmWasm smart contract storing human preference rules. The authoritative source of truth for all routing decisions.
+**Preference Registry**: The signed preference records that routers store in SpacetimeDB. Routers enforce them; nothing is stored or enforced on-chain.
 
 **Entity Identity**: The ZK-based entity type verification system used by ContactHI to prove sender type without revealing sender identity. See [Entity Identity specification](https://github.com/maco144/entity-identity).
 
@@ -121,7 +121,7 @@ CHI/1.0 defines three separable layers. Each layer can evolve independently. Imp
 │  Federated Router Network                               │
 │  - Envelope validation                                  │
 │  - ZK proof verification                                │
-│  - Preference registry query                            │
+│  - Preference record: signature and rules               │
 │  - Nullcone threat check                                │
 │  - Channel selection and delivery                       │
 │  - Ack write to SpacetimeDB                             │
@@ -129,9 +129,8 @@ CHI/1.0 defines three separable layers. Each layer can evolve independently. Imp
                          │
 ┌────────────────────────▼────────────────────────────────┐
 │  LAYER 1 — IDENTITY + PREFERENCES                       │
-│  On-Chain (CosmWasm on Cosmos)                          │
-│  - Human preference registry                            │
-│  - Sender DID registry                                  │
+│  - DIDs that contain an Ed25519 public key              │
+│  - Preference records signed by the recipient           │
 │  - Entity Identity ZK verification                      │
 └─────────────────────────────────────────────────────────┘
 ```
@@ -156,8 +155,8 @@ Router validates envelope signature
 Router verifies Entity Identity ZK proof
         │
         ▼
-Router queries Preference Registry:
-  check_permission(sender_did, sender_type, recipient_did, intent)
+Router reads the recipient's preference record, checks its
+signature, and applies its rules and rate limit
         │
         ├─── BLOCK ──► Return PERMISSION_DENIED to sender
         │
@@ -190,7 +189,7 @@ Router queries Preference Registry:
 
 Any operator may run a router node. Router nodes are not coordinated by a central authority. They share state only through:
 
-1. **Preference Registry** (on-chain, globally readable): All routers query the same Cosmos contract. No router can override a human's declared preferences.
+1. **Preference records** (SpacetimeDB, private to the routers): Each record is signed by its recipient, and each router checks the signature itself. No router can change a human's declared preferences. Applying them is up to the router that delivers: a recipient trusts it to do so.
 2. **Ack fabric** (SpacetimeDB subscription tables): Routers write delivery acks to a shared SpacetimeDB instance, enabling senders to check delivery status regardless of which router handled routing.
 
 There is no required peering between router nodes. A sender chooses which router to submit to. Competition between routers provides incentive for performance and reliability.
@@ -199,27 +198,19 @@ There is no required peering between router nodes. A sender chooses which router
 
 ## 4. Identity and DIDs
 
-### 4.1 Human DIDs
+### 4.1 Recipient DIDs
 
-Human participants in the CHI protocol are identified by DIDs of the form:
-
-```
-did:chi:{cosmos-address}
-```
-
-Where `{cosmos-address}` is the bech32-encoded Cosmos address of the human's key. Example:
+A recipient, human or agent, is identified by its Ed25519 public key, in the same form as a sender (Section 4.2):
 
 ```
-did:chi:cosmos1qnk2n4nlkpw9xfqntladh74er2xa62wqxn3mzr
+did:chi:{public-key}
 ```
 
-The DID resolution method for `did:chi` is:
+The private key is the sole authority over the recipient's preferences (Section 5) and its agent inbox (Section 7.3).
 
-1. Extract the Cosmos address from the DID.
-2. Query the CHI preference registry contract on-chain for the address.
-3. Return the preference profile as the DID document, including any registered channel endpoints.
+This is the canonical form. Senders may write the same recipient as `did:cosmos:{chain}:{public-key}` or add an entity type, `did:chi:{public-key}#AA`; in a permission check they may give the public key alone. Routers MUST turn every form into the canonical one before they look up preferences, count messages for a rate limit, or store and deliver the message. The signature of an envelope covers `recipient_did` as the sender wrote it.
 
-Human DIDs are self-sovereign. The private key associated with the Cosmos address is the sole authority for updating the preference profile.
+A DID that contains no public key cannot have preferences, so messages to it are refused. That includes the Cosmos addresses of earlier drafts (Section 4.5).
 
 ### 4.2 Sender DIDs
 
@@ -238,7 +229,7 @@ The DID contains the key, so a router can verify a signature without a lookup. T
 
 The key MUST NOT be a low-order point: no private key belongs to one, so routers refuse any signature by it.
 
-A new key is a new identity. There is no key rotation: a recipient's rules, blocklist entries and rate-limit counts for the old DID do not carry over to the new one.
+A new key is a new identity. There is no key rotation: blocklist entries and rate-limit counts for the old DID do not carry over to the new one, and a recipient registers its preferences again.
 
 ### 4.3 Entity Identity Type Codes
 
@@ -257,7 +248,7 @@ ContactHI uses the Entity Identity type system. The full type registry is define
 | CP | Kip | HY | Copilot (Human+AI) |
 | HS | His | HY | Hive Swarm |
 
-The wildcard `any` may be used in preference rules to match any sender type. These codes are the on-chain vocabulary: they serialize verbatim (`"AA"`, `"US"`) in registry queries and in the `sender_type` envelope field.
+The wildcard `any` may be used in preference rules to match any sender type. They are written verbatim (`"AA"`, `"US"`) in rules and in the `sender_type` envelope field.
 
 ### 4.4 ZK Proof of Sender Type
 
@@ -273,7 +264,19 @@ The proof does NOT reveal:
 
 The proof format is a Groth16 zero-knowledge proof using the Entity Identity circuit. Proof size is approximately 200 bytes. Verification time at the router is approximately 10ms.
 
-Router nodes MUST verify the ZK proof before querying the preference registry. A message with an invalid proof MUST be rejected with `SENDER_PROOF_INVALID`.
+Router nodes MUST verify the ZK proof before reading the recipient's preferences. A message with an invalid proof MUST be rejected with `SENDER_PROOF_INVALID`.
+
+### 4.5 Moving from a Cosmos address
+
+Earlier drafts identified humans by a Cosmos address, `did:chi:cosmos1…`. Such an address is a hash and not a public key, so no router can check a signature for it and nobody can register preferences for it. Routers refuse messages to it like messages to any recipient without preferences: 403 `PERMISSION_DENIED` with reason `RECIPIENT_NOT_FOUND`.
+
+The owner of an old address moves as follows:
+
+1. Make an Ed25519 key. The new address is `did:chi:{public-key}`.
+2. Register preferences for it (Section 5.4).
+3. Give the new address to the senders that should reach it. There is no forwarding.
+
+Messages stored for the old address are kept, but not moved to the new one.
 
 ---
 
@@ -281,220 +284,99 @@ Router nodes MUST verify the ZK proof before querying the preference registry. A
 
 ### 5.1 Overview
 
-The Preference Registry is a CosmWasm smart contract deployed on Cosmos. It is the on-chain source of truth for all human reachability preferences.
+A recipient's preferences are one JSON record, signed with the key in the recipient's DID. Routers store the records in the SpacetimeDB database they share.
 
-Any human with a Cosmos address may register a preference profile. The act of registering constitutes opt-in to the CHI protocol. An address with no registered profile is treated as BLOCK-all.
+**Preferences are enforced by the router, not on-chain.** Each router verifies the signature itself every time it uses a record, and applies the rules. Whatever else happens, the answer is no: no record, a record whose signature does not verify, and a lookup that fails all refuse the message.
 
-### 5.2 Data Model
+Registering a record is the opt-in to the CHI protocol. A recipient without one cannot be reached.
 
-#### HumanPreference
+### 5.2 The Preference Record
 
-```rust
-pub struct HumanPreference {
-    /// Human's Cosmos address (also their DID)
-    pub owner: Addr,
-
-    /// Ordered list of rules. First matching rule wins.
-    pub rules: Vec<PreferenceRule>,
-
-    /// Default policy when no rule matches
-    pub default_policy: Policy,  // Always BLOCK in v1.0
-
-    /// Schema version for upgrades
-    pub version: u32,
-
-    /// Last update block height
-    pub updated_at: u64,
-
-    /// Registered delivery channel endpoints
-    pub channels: Vec<ChannelEndpoint>,
+```json
+{
+  "action": "preferences.put",
+  "recipient_did": "did:chi:<ed25519-public-key-hex>",
+  "created_at": 1788390000000,
+  "default_policy": "block",
+  "rules": [
+    {
+      "sender_type": "AA",
+      "intent": "inform",
+      "allowed_channels": ["agent-inbox", "webhook"],
+      "rate_limit": {"count": 3, "period_seconds": 86400},
+      "time_window": {"start_hour": 8, "start_minute": 0, "end_hour": 20, "end_minute": 0},
+      "blocklist": ["did:chi:<ed25519-public-key-hex>"]
+    }
+  ],
+  "blocklist": ["did:chi:<ed25519-public-key-hex>"],
+  "webhook_url": "https://example.com/chi",
+  "signature": "<ed25519-signature-hex>"
 }
 ```
 
-#### PreferenceRule
+| Field | Required | Description |
+|-------|----------|-------------|
+| `action` | yes | Always `preferences.put`. It is signed, so no other signed message can be used as a record. |
+| `recipient_did` | yes | The canonical DID (Section 4.1) whose key signs the record. |
+| `created_at` | yes | Unix time in milliseconds. Of two records, the newer one counts. |
+| `default_policy` | yes | `block` or `allow`, for messages that match no rule. |
+| `rules` | yes | List of rules, may be empty. |
+| `blocklist` | no | Sender DIDs that are refused before any rule is looked at. |
+| `webhook_url` | no | `https://` URL for the `webhook` channel. |
+| `signature` | yes | Made as in Section 6.6, over every other field, with the key in `recipient_did`. |
 
-```rust
-pub struct PreferenceRule {
-    /// Sender type to match. "*" matches any type.
-    pub sender_type: String,
+A rule has:
 
-    /// Intent to match. "*" matches any intent.
-    pub intent: Intent,
+| Field | Required | Description |
+|-------|----------|-------------|
+| `sender_type` | yes | A code from Section 4.3, or `any`. |
+| `intent` | yes | An intent class from Section 6.3, or `any`. |
+| `allowed_channels` | yes | At least one of the channels in Section 8.1. |
+| `rate_limit` | no | At most `count` messages from one sender per `period_seconds`; whole numbers from 1. |
+| `time_window` | no | Daily window in UTC. The end is not included. A window whose start is after its end passes midnight. Start and end MUST differ; leave the window out for the whole day. |
+| `blocklist` | no | Sender DIDs that are refused when this rule matches. |
 
-    /// If both sender_type and intent match, apply this policy.
-    pub policy: Policy,
-
-    /// Allowed delivery channels for this rule. Empty = all registered channels.
-    pub allowed_channels: Vec<ChannelType>,
-
-    /// Maximum messages per period. None = unlimited (within policy).
-    pub rate_limit: Option<RateLimit>,
-
-    /// Time window during which delivery is allowed (local time).
-    /// None = any time.
-    pub time_window: Option<TimeWindow>,
-
-    /// Blocked sender patterns. DID prefixes or domain patterns.
-    /// Messages from matching senders are blocked even if other fields match.
-    pub blocklist: Vec<String>,
-}
-```
-
-#### Supporting Types
-
-```rust
-pub enum Intent {
-    Inform,
-    Collect,
-    Authorize,
-    Escalate,
-    Result,
-}
-
-pub enum Policy {
-    Allow,
-    Block,
-}
-
-pub enum ChannelType {
-    Push,
-    Sms,
-    Email,
-    Webhook,
-    InApp,
-    AgentInbox,
-}
-
-pub struct RateLimit {
-    /// Maximum messages allowed in the period.
-    pub max_messages: u32,
-
-    /// Period in seconds.
-    pub period_seconds: u64,
-}
-
-pub struct TimeWindow {
-    /// Start time in HH:MM format (24h, human's local timezone).
-    pub start: String,
-
-    /// End time in HH:MM format (24h, human's local timezone).
-    pub end: String,
-
-    /// IANA timezone identifier, e.g. "America/New_York"
-    pub timezone: String,
-}
-
-pub struct ChannelEndpoint {
-    pub channel_type: ChannelType,
-
-    /// Channel-specific endpoint. E.g. FCM token, phone number, email, webhook URL.
-    pub endpoint: String,
-
-    /// Whether this endpoint is currently active.
-    pub active: bool,
-
-    /// Encrypted with the human's DID key. Router nodes receive only the encrypted form.
-    /// They decrypt using the human's public key (from DID document) + their own routing key.
-    pub encrypted: bool,
-}
-```
+A record is at most 64 KB. A router MUST refuse a record with a field or value it does not know: the recipient would believe in a restriction that is not applied.
 
 ### 5.3 Rule Matching
 
-Rules are evaluated in order. The first rule whose `sender_type` and `intent` both match the incoming message is applied. If no rule matches, the `default_policy` (`BLOCK`) applies.
+For each message the router looks up the record of the canonical recipient DID and decides in this order. The `reason` is what a refused sender sees.
 
-Matching semantics:
+| Step | Refused when | `reason` |
+|------|--------------|----------|
+| 1 | There is no record | `RECIPIENT_NOT_FOUND` |
+| 2 | The stored record is malformed, for another DID, or its signature does not verify | `PREFERENCES_INVALID` |
+| 3 | The sender is on the record's `blocklist` | `SENDER_GLOBALLY_BLOCKED` |
+| 4 | No rule matches and `default_policy` is `block` | `NO_MATCHING_RULE_DEFAULT_BLOCK` |
+| 5 | The sender is on the matched rule's `blocklist` | `SENDER_RULE_BLOCKED` |
+| 6 | The time is outside the rule's `time_window` | `OUTSIDE_TIME_WINDOW` |
+| 7 | The rule's `rate_limit` is used up (Section 7.5) | `RATE_LIMIT_EXCEEDED` |
 
-- `sender_type == "*"` matches any sender type code.
-- `sender_type == "AA"` matches only Autonomous Agent senders.
-- `intent == "*"` matches any intent.
-- `intent == "escalate"` matches only `escalate.*` messages.
-- If `blocklist` is non-empty and the sender DID or domain matches any pattern, the message is blocked regardless of the rule's policy.
-- Rate limit checks are performed after rule matching. If the sender has exceeded the rate limit for this rule, `RATE_LIMIT_EXCEEDED` is returned.
-- Time window checks are performed after rate limit checks. If the current time falls outside the window, the message is queued until the window opens (if TTL permits) or discarded.
+One rule applies, the most specific that matches, whatever the order of the list:
 
-### 5.4 Query Interface
+1. exact `sender_type`, exact `intent`
+2. exact `sender_type`, `intent` `any`
+3. `sender_type` `any`, exact `intent`
+4. both `any`
 
-The registry exposes a single primary query endpoint:
+`sender_type` is what the sender claims. The reference router does not verify the proof of Section 4.4 yet, so a rule that allows one type allows every sender that claims it.
 
-#### check_permission
+Of two equally specific rules the first one applies. When no rule matches and `default_policy` is `allow`, the message goes to `agent-inbox`.
 
-```rust
-pub struct CheckPermissionQuery {
-    pub sender_did: String,
-    pub sender_type: String,
-    pub recipient_did: String,
-    pub intent: Intent,
-}
+A new record applies from the next message on. A router MUST NOT let a cached decision outlive a newer record or a time window.
 
-pub struct PermissionResult {
-    pub allowed: bool,
-    pub allowed_channels: Vec<Channel>,
-    pub reason: Option<String>,
-    /// The matched rule's declared rate-limit policy, if it has one.
-    pub rate_limit: Option<RateLimit>,
-}
+### 5.4 Registering
 
-pub enum DenyReason {
-    NoProfile,
-    DefaultBlock,
-    RuleBlock,
-    Blocklisted,
-    RateLimitExceeded,
-    OutsideTimeWindow,
-}
-```
+A recipient sends its record to `POST /v1/preferences`. It replaces the whole earlier record. The router MUST refuse a record that:
 
-#### get_channels
+- is malformed or has unknown fields (400 `PREFERENCES_INVALID`);
+- is not signed by the key in `recipient_did` (400 `SIGNATURE_INVALID`);
+- has a `created_at` more than 5 minutes from the router's clock (400 `REQUEST_EXPIRED`);
+- is not newer than the stored one (409 `PREFERENCES_OUTDATED`). Otherwise anyone who saw an old record could bring it back.
 
-```rust
-pub struct GetChannelsQuery {
-    pub recipient_did: String,
-}
+**Response (200 OK):** `{"recipient_did": "<did>", "created_at": 1788390000000}`
 
-pub struct ChannelsResult {
-    pub channels: Vec<ChannelEndpoint>,
-}
-```
-
-Routers call `get_channels` after `check_permission` returns `allowed: true` to retrieve the human's registered channel endpoints.
-
-#### Where rate limits are enforced
-
-The registry **declares** a rate limit and does not enforce it. Enforcement requires counting messages that were actually delivered, and the chain never observes a delivery — it would need a transaction per message, putting gas and a funded key in the delivery hot path and producing a limiter that fails whenever the chain is slow.
-
-So the split is:
-
-- **The registry owns the policy.** `PreferenceRule.rate_limit` is part of the consent record: it is what the human declared, it is signed, and it is publicly auditable.
-- **The router owns the count.** Every accepted message is already recorded in the router's federation store, so the count is one indexed query against data it already holds. The router returns `rate_limit_remaining`; the chain never does.
-
-A router MUST evaluate the limit **before** recording the message, so a refused send does not consume the sender's own allowance. Windows are fixed — `floor(now / period) * period` — not rolling; a rolling window costs a per-sender history scan on every send, and the two differ only at the boundary.
-
-⚠️ **This was not always true.** Through 2026-09-02 the contract carried a rate-limit counter that no execute path ever wrote, so the ceiling was unreachable and every configured limit passed everything silently. A limit a human sets and the system never applies is worse than no limit offered at all: it is a promise in the interface with nothing behind it.
-
-### 5.5 Execute Interface
-
-The registry exposes the following execute endpoints (callable by the human only, signed by their DID key):
-
-- `register_profile(rules, channels)` — Create initial preference profile.
-- `update_rules(rules)` — Replace the entire rules array. Versioned; prev version is retained for audit.
-- `add_channel(endpoint)` — Add a new channel endpoint.
-- `remove_channel(channel_type, endpoint)` — Deactivate a channel endpoint.
-- `set_blocklist(patterns)` — Update global blocklist patterns (applied before any rule matching).
-
-### 5.6 Default Policy
-
-In CHI/1.0, the `default_policy` field is always `BLOCK`. This is not configurable. The only way to receive messages via ContactHI is to create an explicit `Allow` rule.
-
-Future protocol versions may introduce `default_policy: Allow` for users who prefer opt-out semantics, but v1.0 is strictly opt-in.
-
-### 5.7 On-Chain Deployment
-
-- **Runtime**: CosmWasm v1.x on Cosmos
-- **Chain**: Cosmos chain TBD; testnet deployment first
-- **Instantiation**: Permissioned instantiation by the ContactHI Foundation multisig; contract logic is open source
-- **Upgrades**: Contract is upgradable via governance with 7-day timelock
-- **State**: Append-only for audit purposes; old preference versions are retained with block height timestamps
+To withdraw all consent, a recipient registers a record with `"default_policy": "block"` and no rules.
 
 ---
 
@@ -510,7 +392,7 @@ A CHI/1.0 message is a JSON object. All fields are required unless marked option
   "message_id": "<uuid-v4>",
   "sender_did": "did:chi:<ed25519-public-key-hex>",
   "sender_type": "<EntityIdentityCode>",
-  "recipient_did": "did:chi:<cosmos-address>",
+  "recipient_did": "did:chi:<ed25519-public-key-hex>",
   "intent": "<class>.<action>",
   "priority": 128,
   "ttl_seconds": 3600,
@@ -540,13 +422,13 @@ A UUID v4 string, generated by the sender. Must be globally unique. Used for ded
 The sender's ContactHI DID. MUST be `did:chi:` followed by the sender's Ed25519 public key as 64 lowercase hex characters (Section 4.2).
 
 #### sender_type
-Entity Identity type code. MUST be one of the codes defined in Section 4.3, serialized verbatim (`"AA"`, `"US"`). Case-sensitive. This is the same vocabulary the registry contract stores, so no translation occurs between envelope and rule matching.
+Entity Identity type code. MUST be one of the codes defined in Section 4.3, serialized verbatim (`"AA"`, `"US"`). Case-sensitive. Preference rules use the same codes.
 
 #### recipient_did
-The recipient's ContactHI DID. MUST begin with `did:` and MUST NOT be longer than 256 characters.
+The recipient's ContactHI DID (Section 4.1). MUST begin with `did:` and MUST NOT be longer than 256 characters.
 
 #### intent
-Semantic classification, formatted `class.action` — for example `inform.shipping_update`. The `class` segment MUST be one of the registry's intent classes (Section 6.3); the `action` segment is free-form and carries sender-specific granularity. Pattern: `^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$`.
+Semantic classification, formatted `class.action` — for example `inform.shipping_update`. The `class` segment MUST be one of the intent classes (Section 6.3); the `action` segment is free-form and carries sender-specific granularity. Pattern: `^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$`.
 
 Preference rules match on the **class** alone. This is what lets a human write one rule about `inform` while agents send `inform.shipping_update`, `inform.price_change` and `inform.outage` — granularity for the sender, tractable policy for the human.
 
@@ -573,7 +455,7 @@ Required. Ed25519 signature over the canonical serialization of the envelope (Se
 
 ### 6.3 Intent Semantics
 
-An intent is `class.action`. The class is one of five, and is what preference rules and the registry match on:
+An intent is `class.action`. The class is one of five, and is what preference rules match on:
 
 | Class | Description | Response Expected |
 |--------|-------------|-------------------|
@@ -584,8 +466,6 @@ An intent is `class.action`. The class is one of five, and is what preference ru
 | `result` | Delivery of a result the human previously requested. Completes a prior `collect.*` or `authorize.*` interaction. | No |
 
 The `action` segment is chosen by the sender: `inform.shipping_update`, `collect.survey`, `authorize.payment`, `escalate.fraud_alert`, `result.survey_response`. Routers MUST reject an intent whose class is not one of the five above — such a message could never match a rule, and silently accepting it would mean silently dropping it.
-
-The registry stores rules against the class. A router querying `check_permission` sends the class, not the full intent.
 
 Delivery channel selection MUST respect intent semantics:
 - `authorize.*` and `escalate.*` MUST be delivered via `push` or `sms` if those channels are available and permitted. Email is acceptable only if push and sms are unavailable.
@@ -625,7 +505,7 @@ The canonical serialization for signature verification is the JSON envelope with
 
 ### 7.1 Overview
 
-A router node is an infrastructure operator that accepts CHI envelopes, validates them against the preference registry, and routes to the human's registered delivery channels. Any party may operate a router node. There is no central registration; senders choose which router to submit to.
+A router node is an infrastructure operator that accepts CHI envelopes, checks them against the recipient's signed preferences, and routes to the human's registered delivery channels. Any party may operate a router node. There is no central registration; senders choose which router to submit to.
 
 ### 7.2 Router Responsibilities
 
@@ -636,11 +516,11 @@ In order, a router node MUST:
 3. **Verify sender signature**: Verify the Ed25519 signature in `signature` against the canonical serialization, with the public key in `sender_did`. Reject with `SIGNATURE_INVALID` if it is missing or invalid.
 4. **Verify ZK proof**: Verify `sender.proof` using the Entity Identity verifier contract (or local verifier). Reject with `SENDER_PROOF_INVALID` if invalid.
 5. **Check TTL**: If `created_at + ttl < now`, discard with `TTL_EXPIRED`.
-6. **Query preference registry**: Call `check_permission(sender_did, sender_type, recipient_did, intent)` on-chain.
-7. **Evaluate permission result**: If `allowed: false`, return appropriate error code.
+6. **Read the recipient's preferences**: Look up the record of the canonical recipient DID (Section 4.1) and verify its signature. Without a valid record, refuse.
+7. **Apply the rules** (Section 5.3): If they do not allow the message, return `PERMISSION_DENIED`.
 8. **Check Nullcone threat feed**: Query the Nullcone feed for `sender_did` and sender IP. If a threat match is found, reject with `SENDER_BLOCKLISTED`.
-9. **Apply rate limits**: Enforce `rate_limit_remaining` from the permission result. Track per-sender, per-recipient counters locally (backed up on-chain state for cross-router consistency).
-10. **Get channel endpoints**: Call `get_channels(recipient_did)` to retrieve registered endpoints.
+9. **Apply rate limits**: Enforce the `rate_limit` of the matched rule (Section 7.5).
+10. **Get channel endpoints**: Take them from the same record.
 11. **Select channel**: Apply channel selection logic (see Section 8.3).
 12. **Deliver to channel adapter**: Pass the message to the appropriate channel adapter.
 13. **Write ack to SpacetimeDB**: Record delivery status in the shared ack table.
@@ -707,7 +587,7 @@ Ask the router whether a sender may contact a recipient, without sending anythin
 {
   "sender_did": "did:chi:<ed25519-public-key-hex>",
   "sender_type": "<EntityIdentityCode>",
-  "recipient_did": "did:chi:<cosmos-address>",
+  "recipient_did": "did:chi:<ed25519-public-key-hex>",
   "intent": "<class>.<action>"
 }
 ```
@@ -718,11 +598,16 @@ Ask the router whether a sender may contact a recipient, without sending anythin
   "allowed": true,
   "allowed_channels": ["push", "agent-inbox"],
   "reason": "<machine-readable reason code>",
+  "rate_limit": 5,
   "rate_limit_remaining": 4
 }
 ```
 
-The decision itself is made on-chain by the registry (Section 5.4); the router holds the chain connection and a short-lived cache. A router that cannot get a decision from the registry MUST answer 503 `REGISTRY_UNAVAILABLE` rather than returning a default. A recipient DID that is not an account address on the registry's chain is denied: `allowed: false` with `reason: "INVALID_RECIPIENT"`.
+The router decides exactly as for `/v1/send`, by Section 5.3. A router that cannot read the record, or the count for a rate limit, MUST answer 503 `REGISTRY_UNAVAILABLE` rather than returning a default. For a recipient without preferences the answer is `allowed: false` with `reason: "RECIPIENT_NOT_FOUND"`.
+
+#### POST /v1/preferences
+
+A recipient registers or replaces its preferences. The request body is the signed record itself: Section 5.4.
 
 #### POST /v1/inbox/list and POST /v1/inbox/read
 
@@ -773,12 +658,14 @@ Router health check.
 {
   "status": "ok",
   "version": "1.0",
-  "registry_reachable": true,
+  "registry": {"consent_enforcement": "router|unverified"},
   "spacetimedb_connected": true,
   "nullcone_feed_fresh": true,
   "uptime_seconds": 86400
 }
 ```
+
+`consent_enforcement` is `router` when this router could look up preferences recently, else `unverified`. A router MUST NOT claim that preferences are enforced on-chain.
 
 ### 7.4 Federation via SpacetimeDB
 
@@ -826,7 +713,7 @@ Routers subscribe to this table to avoid duplicate delivery if a message is subm
 
 ### 7.5 Rate Limit Enforcement
 
-Routers enforce rate limits from the `rate_limit_remaining` field in `PermissionResult`. Local counters are maintained per (sender_did, recipient_did, rule_id) tuple. Counters are persisted to avoid reset on router restart. Messages are counted by the time the router accepted them, never by `created_at`.
+The limit is the `rate_limit` of the matched rule. Routers count the messages they accepted from this sender DID to this canonical recipient DID (Section 4.1) in the current window, so every spelling of a recipient shares one limit. The count is kept in SpacetimeDB and shared by all routers. Windows are fixed, `floor(now / period) * period`. The limit is checked before the message is recorded, so a refused message does not use up the allowance. Messages are counted by the time the router accepted them, never by `created_at`.
 
 When a message would exceed a rate limit:
 - Return `RATE_LIMIT_EXCEEDED` immediately.
@@ -861,9 +748,7 @@ Routers MUST NOT store message content. The envelope payload is held in memory o
 
 ### 8.2 Channel Registration
 
-Humans register channel endpoints in their preference profile via `add_channel`. Channel endpoints are stored encrypted with the human's DID key so only they (and routers with delegation) can read them.
-
-Channel endpoint formats:
+In CHI/1.0 a preference record can hold one endpoint, `webhook_url`. It is stored as signed, not encrypted, in a table that only routers and the database owner can read. `agent-inbox` needs no endpoint. How to register the others is left to a later version; their formats are:
 
 | Channel | Endpoint Format |
 |---------|----------------|
@@ -982,8 +867,9 @@ All error codes are returned as strings in the `error` field of error responses.
 
 | Error Code | HTTP Status | Description |
 |------------|-------------|-------------|
-| `PERMISSION_DENIED` | 403 | The preference registry explicitly blocks this sender/intent combination. |
-| `RECIPIENT_NOT_FOUND` | 404 | No preference profile exists for the recipient DID. Under default policy, this is equivalent to BLOCK-all. |
+| `PERMISSION_DENIED` | 403 | The recipient's preferences do not allow this message. `reason` says why (Section 5.3). |
+| `PREFERENCES_INVALID` | 400 | A preference record is malformed, too large, or has a field the router does not know. |
+| `PREFERENCES_OUTDATED` | 409 | The stored preference record is as new or newer. |
 | `SENDER_PROOF_INVALID` | 400 | The ZK proof in `sender.proof` failed verification. The sender cannot prove their claimed entity type. |
 | `SENDER_BLOCKLISTED` | 403 | The sender's DID or IP appears in the Nullcone threat feed. |
 | `RATE_LIMIT_EXCEEDED` | 429 | The sender has exceeded the rate limit configured by the recipient for this rule. Includes `retry_after` field. |
@@ -992,13 +878,13 @@ All error codes are returned as strings in the `error` field of error responses.
 | `ENVELOPE_INVALID` | 400 | The envelope is missing required fields or has malformed values. |
 | `SIGNATURE_INVALID` | 400 | The `signature` field is missing or does not verify against the envelope content and the key in `sender_did`. |
 | `WRONG_ROUTER` | 400 | An inbox request names another router than the one it was sent to. |
-| `REQUEST_EXPIRED` | 400 | An inbox request's `created_at` is more than 5 minutes from the router's clock. |
+| `REQUEST_EXPIRED` | 400 | The `created_at` of an inbox request or a preference record is more than 5 minutes from the router's clock. |
 | `REQUEST_REPLAYED` | 409 | An inbox request was already used. Sign a new one. |
 | `CLOCK_SKEW` | 400 | `created_at` is more than 5 minutes from the router's current time, in either direction. |
 | `DUPLICATE_MESSAGE` | 409 | The `message_id` was used before. The message is not delivered and the first one keeps its status. |
 | `ENVELOPE_TOO_LARGE` | 413 | The envelope exceeds size limits defined in Section 6.5. |
 | `VERSION_UNSUPPORTED` | 400 | The `chi` field specifies a version this router does not support. |
-| `REGISTRY_UNAVAILABLE` | 503 | The preference registry could not be queried (chain connectivity issue). Router MUST NOT route without a registry check. |
+| `REGISTRY_UNAVAILABLE` | 503 | The recipient's preferences or the rate-limit count could not be read. Router MUST NOT route without them. |
 | `ROUTER_INTERNAL_ERROR` | 500 | An internal router error occurred. The sender should retry on a different router. |
 
 ---
@@ -1007,7 +893,7 @@ All error codes are returned as strings in the `error` field of error responses.
 
 ### 11.1 Envelope Integrity
 
-Every CHI envelope is signed by the sender's DID key using Ed25519. Routers MUST verify this signature before processing. An unverified envelope MUST NOT be delivered to any channel or queried against the preference registry.
+Every CHI envelope is signed by the sender's DID key using Ed25519. Routers MUST verify this signature before processing. An unverified envelope MUST NOT be delivered to any channel or checked against preferences.
 
 Sender API keys (used for router authentication) are separate from DID keys (used for envelope signing). Compromise of a sender API key does not compromise envelope signing.
 
@@ -1019,9 +905,11 @@ The router learns the sender's DID (because the sender authenticated to the rout
 
 ### 11.3 Preference Registry as Security Boundary
 
-The preference registry is the core security guarantee of ContactHI. Routers MUST query the registry before routing. A router that routes without a registry check is non-conformant and should be treated as untrusted by senders and recipients.
+The preference record is the core security guarantee of ContactHI. Routers MUST check it before routing, including its signature, every time. A router that routes without this check is non-conformant and should be treated as untrusted by senders and recipients.
 
-If the registry is unavailable (chain connectivity issue), routers MUST return `REGISTRY_UNAVAILABLE` and MUST NOT fall back to a default-allow policy.
+What the signature gives: nobody without the recipient's key, not even the database operator, can make a record that allows a sender. What it does not give: proof that a router applied the record, or that the database returned the newest one. Those rest on the operator, because enforcement is by the router and not on-chain.
+
+If the lookup fails, routers MUST return `REGISTRY_UNAVAILABLE` and MUST NOT fall back to a default-allow policy.
 
 ### 11.4 Nullcone Threat Intelligence
 
@@ -1031,13 +919,13 @@ Router operators integrate with the Nullcone threat feed to block known maliciou
 - IP-based blocklists for known attack sources.
 - AI-native IOC types: PROMPT injection payloads and SKILL abuse patterns.
 
-Nullcone feed updates are near-real-time via SpacetimeDB subscription. Routers that cannot reach the Nullcone feed SHOULD log a warning but MAY continue routing (unlike registry unavailability, which is a hard block).
+Nullcone feed updates are near-real-time via SpacetimeDB subscription. Routers that cannot reach the Nullcone feed SHOULD log a warning but MAY continue routing (unlike a failed preference lookup, which is a hard block).
 
 ### 11.5 Channel Endpoint Encryption
 
-Human channel endpoints (phone numbers, push tokens, webhook URLs, email addresses) are sensitive. They are stored encrypted in the preference registry using the human's DID-derived public key. Routers receive only the encrypted endpoints and must decrypt using a shared routing key established during router registration.
+Human channel endpoints (phone numbers, push tokens, webhook URLs, email addresses) are sensitive. CHI/1.0 records hold only `webhook_url`, and it is not encrypted: routers and the database operator can read it. A later version that adds phone numbers, push tokens or email addresses needs encryption first.
 
-This means a compromised router cannot leak a human's phone number or push token in plaintext form.
+A webhook URL is chosen by whoever registers, so routers MUST NOT deliver to private or loopback addresses and MUST NOT follow redirects.
 
 ### 11.6 Content Privacy
 
@@ -1088,7 +976,7 @@ Routers that have not implemented a minor update SHOULD process envelopes at tha
 
 Unknown fields in the envelope MUST be ignored by routers, not rejected. This allows senders to include extension fields that will be used by future router versions while remaining compatible with current routers.
 
-Unknown channel types in preference rules MUST be treated as unavailable (not as errors).
+Preference records are the exception: a router refuses a record with a field or value it does not know (Section 5.2), because ignoring one could mean ignoring a restriction.
 
 ### 12.4 Major Version Updates
 
@@ -1145,7 +1033,7 @@ The following reference implementations are planned:
 - Envelope construction and signing
 - ZK proof generation via Entity Identity
 - Router client (submit, status, subscribe)
-- Preference registry client (register, update rules, add channels)
+- Signed preferences (sign, register)
 
 **Repository**: `https://github.com/maco144/contacthi-sdk-ts` (planned)
 
@@ -1153,7 +1041,7 @@ The following reference implementations are planned:
 
 - Envelope construction and signing
 - Router client
-- Preference registry read client
+- Permission checks
 
 **Repository**: `https://github.com/maco144/contacthi-sdk-py` (planned)
 
@@ -1165,14 +1053,6 @@ The following reference implementations are planned:
 - All six channel adapters
 
 **Repository**: `https://github.com/maco144/contacthi-router` (planned)
-
-### CosmWasm Preference Registry
-
-- Rust CosmWasm contract
-- Full preference rule engine
-- Channel endpoint encryption
-
-**Repository**: `https://github.com/maco144/contacthi-registry` (planned)
 
 ---
 
@@ -1191,17 +1071,10 @@ The following reference implementations are planned:
 
 3. Router verifies signature and ZK proof (AA type confirmed).
 
-4. Router queries preference registry:
-   check_permission(
-     sender_did: "did:chi:e734ea6c...",
-     sender_type: "AA",
-     recipient_did: "did:chi:cosmos1hr...",
-     intent: authorize.expense
-   )
-
-   Registry evaluates rules:
-   - Rule 1: sender_type=AA, intent=authorize, policy=Allow,
-             channels=[push,sms], rate_limit=10/day, time_window=09:00-22:00
+4. Router reads the preference record of "did:chi:5d3c1a09..." and verifies
+   that this recipient signed it. Then it applies the rules:
+   - Rule 1: sender_type=AA, intent=authorize,
+             channels=[push,sms], rate_limit=10/day, time_window=09:00-22:00 UTC
    - Current time: 14:30 — within window
    - Rate limit: 3 of 10 used today — OK
    - Result: ALLOW, channels=[push,sms]

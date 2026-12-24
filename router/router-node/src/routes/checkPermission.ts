@@ -12,12 +12,8 @@ export const checkPermissionRouter = Router();
  * without sending anything. Agents are expected to call this before `/v1/send`
  * so they never submit a message that will be refused.
  *
- * The router holds the CosmWasm client and the permission cache, so asking it
- * is cheaper than every agent opening its own chain connection — the decision
- * itself is still made on-chain by the registry contract.
- *
- * The SDK has called this endpoint since it was written; the router has never
- * served it, so `client.checkPermission()` against a router 404'd. Added 2026-09-02.
+ * The decision is this router's own: it reads the record the recipient signed and
+ * applies its rules and rate limit.
  */
 checkPermissionRouter.post('/', async (req: Request, res: Response) => {
   const { sender_did, sender_type, recipient_did, intent } = (req.body ?? {}) as Record<
@@ -63,7 +59,7 @@ checkPermissionRouter.post('/', async (req: Request, res: Response) => {
 
     return res.status(200).json({
       allowed,
-      allowed_channels: allowed ? permission.allowed_channels ?? [] : [],
+      allowed_channels: permission.granted && rate.allowed ? permission.allowed_channels : [],
       reason: rate.allowed ? permission.reason : 'RATE_LIMIT_EXCEEDED',
       ...(rate.limit != null
         ? { rate_limit: rate.limit, rate_limit_remaining: rate.remaining ?? 0 }

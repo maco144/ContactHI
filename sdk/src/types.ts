@@ -1,15 +1,11 @@
 /**
  * CHI/1.0 Protocol — Core Type Definitions
  *
- * The vocabulary here mirrors `contracts/src/state.rs` exactly, because the
- * on-chain registry is the consent boundary: it is the only party that decides
- * whether a message may be delivered, and its serialization is frozen once a
- * registry is instantiated. Verified against `contracts/schema/raw/query.json`.
+ * The vocabulary is that of protocol-spec.md, which the router enforces.
  */
 
 /**
- * Entity Identity type codes. Matches `EntityType` in the registry contract
- * and protocol-spec.md §4.3.
+ * Entity Identity type codes, protocol-spec.md §4.3.
  */
 export type EntityType =
   | 'CA'  // Conversational Agent
@@ -25,8 +21,7 @@ export type EntityType =
   | 'any' // Wildcard — matches any entity type in rules
 
 /**
- * The coarse intent class the registry stores and matches rules against.
- * Matches `Intent` in the registry contract.
+ * The coarse intent class that preference rules match on.
  */
 export type IntentClass =
   | 'inform'
@@ -39,14 +34,13 @@ export type IntentClass =
 /**
  * The intent carried on the wire: `class.action`, e.g. `inform.shipping_update`.
  *
- * The namespace before the dot IS the registry's intent class, which is how a
- * granular envelope intent resolves to a coarse on-chain rule. The template
- * type makes a namespace the registry cannot match a compile error rather than
- * a 400 at the router.
+ * The part before the dot is the intent class, which is what rules match on. The
+ * template type makes an unknown class a compile error rather than a 400 at the
+ * router.
  */
 export type Intent = `${Exclude<IntentClass, 'any'>}.${string}`
 
-/** Extract the registry intent class from a wire intent. */
+/** Extract the intent class from a wire intent. */
 export function intentClass(intent: string): IntentClass {
   const namespace = intent.split('.')[0]?.toLowerCase() ?? ''
   return (
@@ -61,7 +55,7 @@ export type Channel = 'push' | 'sms' | 'email' | 'webhook' | 'in-app' | 'agent-i
 
 /**
  * Message priority, 0–255; higher is more urgent. Defaults to 128.
- * (The router validates this range; the registry does not use it.)
+ * The router validates this range.
  */
 export type Priority = number
 
@@ -79,9 +73,6 @@ export type MessageStatus =
   | 'responded'
   | 'expired'
   | 'failed'
-
-/** Rate-limit period specifiers */
-export type RateLimitPeriod = 'hour' | 'day' | 'week'
 
 // ---------------------------------------------------------------------------
 // Core message envelope
@@ -103,7 +94,7 @@ export interface ChiEnvelope {
   sender_did: string
   /** Sender's Entity Identity code */
   sender_type: EntityType
-  /** Recipient's DID, `did:chi:<address>` */
+  /** Recipient's DID, `did:chi:<Ed25519 public key, 64 lowercase hex>` */
   recipient_did: string
   /** Purpose of this message, `class.action` */
   intent: Intent
@@ -127,50 +118,10 @@ export interface ChiEnvelope {
 export type ReachMessage = ChiEnvelope
 
 // ---------------------------------------------------------------------------
-// Preferences — mirrors contracts/src/state.rs
+// Preferences — protocol-spec.md §5.2
 // ---------------------------------------------------------------------------
 
-/** A single rule governing which senders may contact the recipient */
-export interface PreferenceRule {
-  /** Entity type this rule applies to (`'any'` for all) */
-  sender_type: EntityType
-  /** Intent class this rule applies to (`'any'` for all) */
-  intent: IntentClass
-  /** Which channels are permitted when this rule matches */
-  allowed_channels: Channel[]
-  /** Optional rate limiting */
-  rate_limit?: {
-    count: number
-    period: RateLimitPeriod
-  } | null
-  /** Optional delivery time window (UTC), "HH:MM" */
-  time_window?: {
-    start: string
-    end: string
-  } | null
-  /** DID or domain patterns denied even when this rule would otherwise match */
-  blocklist?: string[]
-}
-
-/** Full on-chain preference profile, as `PreferencesResponse` returns it */
-export interface HumanPreferences {
-  /** Owner's bech32 address */
-  owner: string
-  /** Preference rules, evaluated most-specific-first on-chain */
-  rules: PreferenceRule[]
-  /** What to do when no rule matches */
-  default_policy: 'block' | 'allow'
-  /** HTTPS URL to receive webhook deliveries */
-  webhook_url?: string | null
-  /** Unix seconds of last update */
-  updated_at: number
-}
-
-// ---------------------------------------------------------------------------
-// Permission / delivery
-// ---------------------------------------------------------------------------
-
-/** A rate-limit policy as declared on-chain by the recipient. */
+/** A rate limit that the recipient sets. The router counts and enforces it. */
 export interface RateLimitPolicy {
   /** Maximum messages permitted within `period_seconds` */
   count: number
@@ -178,24 +129,64 @@ export interface RateLimitPolicy {
   period_seconds: number
 }
 
+/** A daily window in UTC. The end is not included; it may pass midnight. */
+export interface TimeWindow {
+  start_hour: number
+  start_minute: number
+  end_hour: number
+  end_minute: number
+}
+
+/** A single rule governing which senders may contact the recipient */
+export interface PreferenceRule {
+  /** Entity type this rule applies to (`'any'` for all) */
+  sender_type: EntityType
+  /** Intent class this rule applies to (`'any'` for all) */
+  intent: IntentClass
+  /** Channels permitted when this rule matches, tried in this order; at least one */
+  allowed_channels: Channel[]
+  rate_limit?: RateLimitPolicy
+  time_window?: TimeWindow
+  /** Sender DIDs refused even when this rule matches */
+  blocklist?: string[]
+}
+
+/** What a recipient declares. Setting it replaces everything set before. */
+export interface Preferences {
+  /** The most specific matching rule applies, whatever the order */
+  rules: PreferenceRule[]
+  /** What to do when no rule matches */
+  default_policy: 'block' | 'allow'
+  /** Sender DIDs refused before any rule is looked at */
+  blocklist?: string[]
+  /** HTTPS URL for the `webhook` channel */
+  webhook_url?: string
+}
+
+/** Preferences as the recipient signs them and the router stores them. */
+export interface PreferenceRecord extends Preferences {
+  action: 'preferences.put'
+  recipient_did: string
+  /** Unix milliseconds. A router keeps only the newest record. */
+  created_at: number
+  signature: string
+}
+
+// ---------------------------------------------------------------------------
+// Permission / delivery
+// ---------------------------------------------------------------------------
+
 /** Result of a permission check */
 export interface PermissionResult {
   /** Whether the sender is allowed to contact this recipient */
   allowed: boolean
   /** Which channels are permitted (empty if denied) */
   allowed_channels: Channel[]
-  /** Machine or human-readable explanation */
+  /** Machine-readable explanation */
   reason?: string
-  /**
-   * The rate-limit policy on the matched rule, when one applies.
-   *
-   * The registry declares this; it cannot enforce it, because enforcement needs
-   * a count of delivered messages and the chain never sees a delivery. A router
-   * counts against its own history — so `rate_limit_remaining` is present when
-   * you ask a router, and absent when you query the chain directly.
-   */
-  rate_limit?: RateLimitPolicy
-  /** Remaining sends in the current window. Router-answered checks only. */
+  /** Messages permitted per window by the matched rule, when it has a limit */
+  rate_limit?: number
+  /** Sends left in the current window, when there is a limit */
   rate_limit_remaining?: number
 }
 
@@ -225,15 +216,11 @@ export interface DeliveryAck {
 export interface ChiClientConfig {
   /** URL of a CHI router node (e.g. "https://chi.delivery") */
   router_url: string
-  /** Cosmos RPC endpoint for on-chain queries */
-  cosmos_rpc?: string
-  /** CosmWasm contract address of the preference registry */
-  registry_address?: string
-  /** DID of the sender; to send, the one `didFromPrivateKey(private_key)` returns */
+  /** Your DID; to send, the one `didFromPrivateKey(private_key)` returns */
   sender_did?: string
   /** Sender entity type */
   sender_type?: EntityType
-  /** hex-encoded ed25519 private key for signing envelopes; required to send */
+  /** hex-encoded ed25519 private key; signs envelopes and your own preferences */
   private_key?: string
 }
 
@@ -260,40 +247,4 @@ export interface RouterStatusResponse {
   read_at?: string | number | null
   responded_at?: string | number | null
   error?: string | null
-}
-
-/** POST /v1/check-permission — request body */
-export interface RouterPermissionRequest {
-  sender_did: string
-  sender_type: EntityType
-  recipient_did: string
-  intent: Intent
-}
-
-/** POST /v1/check-permission — response body */
-export interface RouterPermissionResponse {
-  allowed: boolean
-  allowed_channels: Channel[]
-  reason?: string
-  rate_limit?: number
-  rate_limit_remaining?: number
-}
-
-// ---------------------------------------------------------------------------
-// On-chain query shapes (mirror msg.rs response structs)
-// ---------------------------------------------------------------------------
-
-/** CosmWasm query response for GetPreferences */
-export type ChainPreferencesResponse = HumanPreferences
-
-/** On-chain preference rule */
-export type ChainPreferenceRule = PreferenceRule
-
-/** CosmWasm query response for CheckPermission */
-export interface ChainPermissionResponse {
-  allowed: boolean
-  allowed_channels: Channel[]
-  reason: string | null
-  /** The matched rule's declared policy; the chain reports, routers enforce. */
-  rate_limit: RateLimitPolicy | null
 }

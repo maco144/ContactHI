@@ -51,7 +51,7 @@ export class ChiClient {
   private readonly config: ReachClientConfig
   private readonly base_url: string
 
-  /** Manage your own on-chain delivery preferences */
+  /** Set who may contact you, and check who you may contact */
   public readonly preferences: PreferencesManager
 
   constructor(config: ReachClientConfig) {
@@ -64,9 +64,8 @@ export class ChiClient {
 
     this.preferences = new PreferencesManager({
       router_url: config.router_url,
-      cosmos_rpc: config.cosmos_rpc,
-      registry_address: config.registry_address,
       sender_did: config.sender_did,
+      private_key: config.private_key,
     })
   }
 
@@ -87,7 +86,7 @@ export class ChiClient {
    * @throws RouterError if the router returns a non-2xx response
    */
   async send(params: {
-    /** Recipient DID (did:chi:cosmos1...) or raw Cosmos address */
+    /** Recipient DID, did:chi:<public key>, or the public key alone */
     to: string
     intent: Intent
     content: string
@@ -145,7 +144,7 @@ export class ChiClient {
   // ---------------------------------------------------------------------------
 
   /**
-   * Ask the router (or on-chain contract) whether you are allowed to contact
+   * Ask the router whether you are allowed to contact
    * a recipient with a given intent. Call this before `send` to avoid
    * sending messages that will be rejected.
    *
@@ -251,7 +250,8 @@ export class ChiClient {
   private _mapRouterError(status: number, body: string): never {
     // Map router HTTP error codes to typed ReachErrors where possible
     if (status === 403) {
-      if (body.includes('blocklist') || body.includes('BLOCKLISTED')) {
+      // SENDER_BLOCKLISTED is the threat feed; the others are the recipient's own lists.
+      if (/blocklist|BLOCKLISTED|SENDER_GLOBALLY_BLOCKED|SENDER_RULE_BLOCKED/.test(body)) {
         throw new ChiError('SENDER_BLOCKLISTED', body)
       }
       if (body.includes('rate_limit') || body.includes('RATE_LIMIT')) {

@@ -7,7 +7,7 @@ export interface ExtensionSettings {
   /** 0.0–1.0. Only act when provider confidence exceeds this. */
   confidenceThreshold: number
   action: DetectionAction
-  /** User's CHI DID — used for on-chain registry lookups (future) */
+  /** User's CHI DID — for preference checks (future) */
   chiDid?: string
 }
 

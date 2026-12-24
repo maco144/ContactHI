@@ -2,7 +2,7 @@
 # test-spacetime.sh — module + router against a throwaway local SpacetimeDB.
 #
 # Checks that the module validates its caller, that private tables stay private,
-# and that signed send → status → inbox works for an authorized router.
+# and that signed preferences → send → status → inbox works for an authorized router.
 #
 # Usage: STDB_BIN=/path/to/spacetimedb-standalone scripts/test-spacetime.sh
 #   Engine 2.0.4: the spacetime-*.tar.gz asset of the SpacetimeDB v2.0.4 release.
@@ -53,6 +53,8 @@ CALLS=( # every reducer, with well-formed arguments
 )
 PROCEDURES=( # every procedure; a refusal is HTTP 200 with [1, reason]
   'count_messages_since ["did:chi:a","did:chi:b",0]'
+  'put_preferences ["did:b","{}",1]'
+  'get_preferences ["did:b"]'
   'use_request ["x"]'
   'list_inbox ["did:b",false,""]'
   'mark_inbox_read ["did:b","x"]'
@@ -72,33 +74,44 @@ for call in "${PROCEDURES[@]}"; do for who in '' "$OTHER"; do
 done; done
 for who in "$OTHER" "$ROUTER"; do check "only the owner can authorize" 400 "$(post "$who" sql "$ADD")"; done
 
-echo "== authorized router: send, status"
+echo "== authorized router: preferences, send, status"
 check "owner authorizes the router" 200 "$(post "$OWNER" sql "$ADD")"
 export SPACETIMEDB_URL="$STDB" SPACETIMEDB_DB=contacthi SPACETIMEDB_TOKEN="$ROUTER"
-env PORT="$CHI_PORT" NODE_ENDPOINT_URL="$CHI" CHI_ALLOW_NO_REGISTRY=true REGISTRY_CONTRACT= NULLCONE_URL=http://127.0.0.1:9 \
+env PORT="$CHI_PORT" NODE_ENDPOINT_URL="$CHI" NULLCONE_URL=http://127.0.0.1:9 \
   node router/router-node/dist/index.js >"$TMP/router.log" 2>&1 & PIDS+=($!)
 wait_for "$CHI/v1/health"
-new_key "$TMP/sender.pem"
-SENDER=$(key_did "$TMP/sender.pem")
+for who in sender to reader; do new_key "$TMP/$who.pem"; done
+SENDER=$(key_did "$TMP/sender.pem") TO=$(key_did "$TMP/to.pem") READER=$(key_did "$TMP/reader.pem")
+prefs() { # key file, default_policy, created_at → HTTP code
+  curl -s -o "$TMP/out" -w '%{http_code}' -X POST "$CHI/v1/preferences" -H 'content-type: application/json' \
+    -d "$(sign_envelope "$1" "$(jq -nc --arg did "$(key_did "$1")" --arg policy "$2" --argjson at "$3" \
+      '{action: "preferences.put", recipient_did: $did, created_at: $at, default_policy: $policy, rules: []}')")"
+}
 send() { # message_id, jq filter applied after signing, recipient, age in ms → HTTP code
   local envelope
-  envelope=$(jq -nc --arg id "$1" --arg did "$SENDER" --arg to "${3:-did:chi:b}" --argjson now "$(($(date +%s%3N) - ${4:-0}))" '{version: "1.0",
+  envelope=$(jq -nc --arg id "$1" --arg did "$SENDER" --arg to "${3:-$TO}" --argjson now "$(($(date +%s%3N) - ${4:-0}))" '{version: "1.0",
     message_id: $id, sender_did: $did, sender_type: "AA", recipient_did: $to, intent: "inform.test",
     payload: "hi", payload_type: "text/plain", created_at: $now, ttl_seconds: 300}')
   curl -s -o "$TMP/sent" -w '%{http_code}' -X POST "$CHI/v1/send" -H 'content-type: application/json' \
     -d "$(sign_envelope "$TMP/sender.pem" "$envelope" | jq -c "${2:-.}")"
 }
+check "no record"          "403 RECIPIENT_NOT_FOUND" "$(send t0) $(jq -r .reason "$TMP/sent")"
+NOW=$(date +%s%3N)
+check "register"           200 "$(prefs "$TMP/to.pem" block "$NOW")"
+check "the record blocks"  "403 NO_MATCHING_RULE_DEFAULT_BLOCK" "$(send t0) $(jq -r .reason "$TMP/sent")"
+check "a newer record"     200 "$(prefs "$TMP/to.pem" allow $((NOW + 1)))"
+check "the same time"      409 "$(prefs "$TMP/to.pem" block $((NOW + 1)))"
+check "an older record"    409 "$(prefs "$TMP/to.pem" block "$NOW")"
 check "send, no signature" 400 "$(send t0 'del(.signature)')"
 check "send, altered"      400 "$(send t0 '.payload = "ho"')"
 check "send" 202 "$(send t1)"
 check "status" "delivered agent-inbox" "$(curl -s "$CHI/v1/status/t1" | jq -r '"\(.status) \(.channel_used)"')"
 check "rate-limit count" 1 "$(node -e '
   require("./router/router-node/dist/services/spacetime.js")
-    .countMessagesInWindow(process.argv[1], "did:chi:b", 86400).then(console.log)' "$SENDER")"
+    .countMessagesInWindow(process.argv[1], process.argv[2], 86400).then(console.log)' "$SENDER" "$TO")"
 
 echo "== inbox"
-new_key "$TMP/reader.pem"
-READER=$(key_did "$TMP/reader.pem")
+check "the reader registers" 200 "$(prefs "$TMP/reader.pem" allow "$(date +%s%3N)")"
 inbox() { # list|read, key file, recipient_did, extra fields, created_at → HTTP code, body in $TMP/out
   sign_envelope "$2" "$(jq -nc --arg a "inbox.$1" --arg router "$CHI" --arg did "$3" --argjson at "${5:-$(date +%s%3N)}" --argjson extra "${4:-{\}}" \
     '{action: $a, router: $router, recipient_did: $did, created_at: $at} + $extra')" >"$TMP/request"
@@ -107,7 +120,9 @@ inbox() { # list|read, key file, recipient_did, extra fields, created_at → HTT
 resend() { curl -s -o "$TMP/out" -w '%{http_code}' -X POST "$CHI/v1/inbox/$1" -H 'content-type: application/json' -d @"$TMP/request"; }
 ids() { jq -r '[.messages[].message_id] | join(" ")' "$TMP/out"; }
 K="$TMP/reader.pem"
-for i in 1 2 3; do check "send to the reader" 202 "$(send "in$i" . "$READER")"; done
+KEY=${READER#did:chi:} i=0
+for spelling in "$READER" "did:cosmos:hub:$KEY" "$READER#AA"; do
+  i=$((i + 1)); check "send to the reader" 202 "$(send "in$i" . "$spelling")"; done
 check "owner lists"            200 "$(inbox list "$K" "$READER")"
 check "its messages, in order" "in1 in2 in3" "$(ids)"
 check "a whole message"        "\"hi\" inform.test $SENDER false" "$(jq -r '.messages[0] | "\(.payload_json) \(.intent) \(.sender_did) \(.read)"' "$TMP/out")"
@@ -145,24 +160,28 @@ check "a large page is cut"    "4 true" "$(jq -r '.[1][1] | "\(.[0] | length) \(
 
 echo "== repeated and backdated messages"
 ack() { curl -s "$CHI/v1/status/$1"; }
-count_since() { post "$ROUTER" call/count_messages_since "[\"$SENDER\",\"did:chi:b\",$1]" >/dev/null; jq -c . "$TMP/out"; }
+count_since() { post "$ROUTER" call/count_messages_since "[\"$SENDER\",\"$TO\",$1]" >/dev/null; jq -c . "$TMP/out"; }
 FIRST=$(ack t1) SINCE=$(date +%s%3N)
 check "repeated ID refused" "409 DUPLICATE_MESSAGE" "$(send t1) $(jq -r .error "$TMP/sent")"
 check "first status unchanged" "$FIRST" "$(ack t1)"
 check "ten at once, one accepted" "1 202 9 409" "$(for _ in $(seq 10); do echo "$(send t3)" & done | sort | uniq -c | xargs)"
-check "backdated, accepted" 202 "$(send t4 . did:chi:b 240000)"
+check "backdated, accepted" 202 "$(send t4 . "$TO" 240000)"
 check "both counted by arrival" "[0,2]" "$(count_since "$SINCE")"
 check "expired is an error" 530 "$(post "$ROUTER" call/submit_message '["t5","did:a","AA","did:b","inform.x",1,1,"text/plain",1,2,"n",""]')"
 
 echo "== table access"
-for t in messages message_threads agent_inbox used_requests preference_cache authorized_routers; do
+for t in messages message_threads agent_inbox used_requests preferences preference_cache authorized_routers; do
   check "$t private" 400 "$(post "$OTHER" sql "SELECT * FROM $t")"
 done
 for t in acks router_nodes; do check "$t public" 200 "$(post "$OTHER" sql "SELECT * FROM $t")"; done
 
+echo "== a record changed in the database"
+check "owner of the database edits it" 200 "$(post "$OWNER" sql "UPDATE preferences SET record_json = '{}' WHERE recipient_did = '$TO'")"
+check "send refused" "403 PREFERENCES_INVALID" "$(send t6) $(jq -r .reason "$TMP/sent")"
+
 echo "== removed router"
 check "owner removes the router" 200 "$(post "$OWNER" sql "DELETE FROM authorized_routers WHERE identity = $ROUTER_ID")"
-check "send refused" 503 "$(send t2)"
+check "send refused" "503 REGISTRY_UNAVAILABLE" "$(send t2) $(jq -r .error "$TMP/sent")"
 
 echo
 if [ "$FAILS" -gt 0 ]; then echo "$FAILS failed"; exit 1; fi

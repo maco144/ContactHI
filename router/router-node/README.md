@@ -1,6 +1,6 @@
 # ContactHI Router Node
 
-The reference implementation of a CHI/1.0 router node. A router node is the infrastructure layer of the ContactHI protocol — it accepts message envelopes from senders, validates them against on-chain recipient preferences, checks the Nullcone threat feed, delivers to the recipient's preferred channel, and writes delivery acknowledgements to a shared SpacetimeDB instance.
+The reference implementation of a CHI/1.0 router node. A router node is the infrastructure layer of the ContactHI protocol — it accepts message envelopes from senders, checks them against the preferences the recipient signed, checks the Nullcone threat feed, delivers to the recipient's preferred channel, and writes delivery acknowledgements to a shared SpacetimeDB instance.
 
 ## What a Router Node Does
 
@@ -8,7 +8,7 @@ The reference implementation of a CHI/1.0 router node. A router node is the infr
 Sender → [POST /v1/send] → Router Node
                               │
                               ├── 1. Validate envelope (structure, TTL, version, sender signature)
-                              ├── 2. Check CosmWasm preference registry
+                              ├── 2. Read the recipient's signed preferences, check signature and rules
                               │       "Is this sender allowed to contact this recipient?"
                               ├── 3. Check Nullcone threat feed
                               │       "Is this sender known-malicious?"
@@ -43,8 +43,6 @@ The server starts on port 3001 by default. `npm test` runs the SDK in `../../sdk
 | `NODE_ID` | `contacthi-node-local` | Unique name for this node in the federation |
 | `NODE_ENDPOINT_URL` | `http://localhost:3001` | Public URL of this node (reported to federation, and named in signed inbox requests) |
 | `TRUSTED_PROXIES` | `loopback` | Reverse proxies whose `X-Forwarded-For` sets the client address for the 200/min limit: comma-separated addresses or CIDR ranges. Set it when the proxy does not connect over loopback, for example through a Docker bridge; otherwise all its clients share one limit. The proxy must overwrite or append to the header |
-| `COSMOS_RPC` | `https://rpc.cosmos.directory/cosmoshub` | CosmWasm RPC endpoint |
-| `REGISTRY_CONTRACT` | _(required)_ | Bech32 address of the preference registry contract |
 | `SPACETIMEDB_URL` | `http://localhost:3000` | SpacetimeDB server URL |
 | `SPACETIMEDB_DB` | `contacthi` | SpacetimeDB database name |
 | `SPACETIMEDB_TOKEN` | _(required)_ | This router's SpacetimeDB identity token — see [Connecting to SpacetimeDB](#connecting-to-spacetimedb) |
@@ -64,7 +62,6 @@ docker run -d \
   --name contacthi-router \
   -p 3001:3001 \
   -e NODE_ID=my-router-1 \
-  -e REGISTRY_CONTRACT=cosmos1abc...xyz \
   -e SPACETIMEDB_URL=http://spacetimedb:3000 \
   -e SPACETIMEDB_TOKEN \
   -e NULLCONE_URL=https://nullcone.example.com \
@@ -81,7 +78,6 @@ services:
       - "3001:3001"
     environment:
       NODE_ID: my-router-1
-      REGISTRY_CONTRACT: cosmos1abc...xyz
       SPACETIMEDB_URL: http://spacetimedb:3000
       SPACETIMEDB_DB: contacthi
       SPACETIMEDB_TOKEN: ${SPACETIMEDB_TOKEN}
@@ -103,7 +99,7 @@ Submit a CHI/1.0 message envelope for delivery.
   "message_id": "3f2d9f9a-d69a-4794-8e2e-9da179a915a9",
   "sender_did": "did:chi:<Ed25519 public key, 64 hex characters>",
   "sender_type": "US",
-  "recipient_did": "did:chi:cosmoshub-4:cosmos1recipientaddress",
+  "recipient_did": "did:chi:<recipient's Ed25519 public key, 64 hex characters>",
   "intent": "inform.check_in",
   "priority": 128,
   "ttl_seconds": 3600,
@@ -122,7 +118,7 @@ Submit a CHI/1.0 message envelope for delivery.
 | `message_id` | string | yes | Globally unique message ID (UUID v4 recommended). Works once, whoever used it first, so make it impossible to guess. |
 | `sender_did` | string | yes | `did:chi:` + the sender's Ed25519 public key as 64 lowercase hex characters (spec §4.2) |
 | `sender_type` | string | yes | Entity Identity code: `CA`, `LM`, `GN`, `AA`, `RB`, `DR`, `VH`, `US`, `CP`, `HS` (spec §4.3) |
-| `recipient_did` | string | yes | DID of the recipient, at most 256 characters |
+| `recipient_did` | string | yes | `did:chi:` + the recipient's Ed25519 public key. `did:cosmos:<chain>:<key>` and a type suffix (`#AA`) mean the same recipient: one set of rules, one rate limit, one inbox. At most 256 characters |
 | `intent` | string | yes | `class.action`, where class ∈ `inform`, `collect`, `authorize`, `escalate`, `result` (e.g. `inform.shipping_update`) |
 | `priority` | integer | no | 0–255. Higher = more urgent. Default 128. |
 | `ttl_seconds` | integer | yes | Message time-to-live. Max 604800 (7 days). |
@@ -168,11 +164,11 @@ Submit a CHI/1.0 message envelope for delivery.
 }
 ```
 
-`403 Forbidden` — Permission denied by recipient's on-chain preferences:
+`403 Forbidden` — The recipient's preferences do not allow this. The same answer for a recipient without preferences (`RECIPIENT_NOT_FOUND`):
 ```json
 {
   "error": "PERMISSION_DENIED",
-  "reason": "DEFAULT_BLOCK",
+  "reason": "NO_MATCHING_RULE_DEFAULT_BLOCK",
   "message_id": "msg_01HZ4K8MNPQ2R3T7UVWXY"
 }
 ```
@@ -186,11 +182,11 @@ Submit a CHI/1.0 message envelope for delivery.
 }
 ```
 
-`503 Service Unavailable` — No decision from the preference registry; nothing was stored, retry later:
+`503 Service Unavailable` — The preferences or the rate-limit count could not be read; nothing was stored, retry later:
 ```json
 {
   "error": "REGISTRY_UNAVAILABLE",
-  "message": "Could not query preference registry. Try again shortly."
+  "message": "Could not read the recipient's preferences. Try again shortly."
 }
 ```
 
@@ -212,6 +208,39 @@ Submit a CHI/1.0 message envelope for delivery.
   "retry_after_seconds": 42
 }
 ```
+
+---
+
+### POST /v1/preferences
+
+A recipient registers its preferences, or replaces them. The body is the whole record, signed with the key in `recipient_did` in the same way as an envelope; the SDK's `client.preferences.set()` does this. Until a recipient registers, every message to it is refused.
+
+```json
+{
+  "action": "preferences.put",
+  "recipient_did": "did:chi:<your Ed25519 public key, 64 hex characters>",
+  "created_at": 1741651200000,
+  "default_policy": "block",
+  "rules": [{
+    "sender_type": "AA", "intent": "inform", "allowed_channels": ["agent-inbox"],
+    "rate_limit": {"count": 3, "period_seconds": 86400},
+    "time_window": {"start_hour": 8, "start_minute": 0, "end_hour": 20, "end_minute": 0}
+  }],
+  "signature": "<Ed25519 signature, 128 hex characters>"
+}
+```
+
+Spec §5.2 has all fields and §5.3 how rules match. `sender_type` is what the sender claims: this router does not verify it. Answers `200` with `recipient_did` and `created_at`, or:
+
+| Status | `error` | When |
+|---|---|---|
+| 400 | `PREFERENCES_INVALID` | A field is missing, malformed or unknown, or the record is over 64 KB |
+| 400 | `SIGNATURE_INVALID` | Not signed by the key in `recipient_did` |
+| 400 | `REQUEST_EXPIRED` | `created_at` is more than 5 minutes off |
+| 409 | `PREFERENCES_OUTDATED` | The stored record is as new or newer |
+| 503 | `SPACETIMEDB_UNAVAILABLE` | The database did not answer, or runs a module without `put_preferences`. Sign a new record to retry |
+
+**Moving from a `did:chi:cosmos1…` address.** Such an address holds no public key, so nobody can sign preferences for it, and messages to it get `403`. Its owner makes an Ed25519 key, registers preferences for `did:chi:<public key>`, and gives senders that address. Messages stored for the old address are kept, but not moved.
 
 ---
 
@@ -240,9 +269,7 @@ Status values: `pending` | `delivered` | `read` | `responded` | `expired` | `fai
 
 ### POST /v1/inbox/list and POST /v1/inbox/read
 
-A recipient reads its own agent inbox. This works for a recipient whose DID is `did:chi:` + its Ed25519 public key (spec §4.2): the request is signed with that key, in the same way as an envelope. An account-address DID (`did:chi:cosmos1…`) holds no Ed25519 key, so its inbox cannot be read here.
-
-With a registry configured, `/v1/send` accepts only account-address recipients, so until those can prove ownership too, the inbox is useful only on a node without a registry.
+A recipient reads its own agent inbox. This works for a recipient whose DID is `did:chi:` + its Ed25519 public key (spec §4.2): the request is signed with that key, in the same way as an envelope. An older `did:chi:cosmos1…` DID holds no Ed25519 key, so its inbox cannot be read and gets no new messages.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -321,9 +348,7 @@ Node health check and capability advertisement. Used by the router federation fo
     "database": "contacthi"
   },
   "registry": {
-    "cosmos_rpc": "https://rpc.cosmos.directory/cosmoshub",
-    "contract": "cosmos1abc...xyz",
-    "consent_enforcement": "on-chain"
+    "consent_enforcement": "router"
   },
   "nullcone": {
     "url": "https://nullcone.example.com"
@@ -337,11 +362,11 @@ Node health check and capability advertisement. Used by the router federation fo
 }
 ```
 
-`consent_enforcement` is `on-chain` when the registry answered a permission query in the last 5 minutes and none has failed since, `unverified` otherwise, and `none` when the node runs without a registry (`CHI_ALLOW_NO_REGISTRY=true`).
+`consent_enforcement` is `router` when this router could look up preferences in the last 5 minutes and no lookup has failed since, and `unverified` otherwise, for example before the first message. It never delivers without a lookup. Nothing is enforced on-chain.
 
 ## Delivery Channels
 
-A recipient's on-chain preference record specifies which channels are allowed and provides the necessary endpoint data (FCM token, phone number, etc.). The router tries channels in the order specified by the preference record, returning on the first success.
+The rule that allows a message lists its channels. The router tries them in that order, returning on the first success. A preference record can hold a webhook URL but no FCM token, phone number or email address yet, so `push`, `sms` and `email` do not deliver.
 
 | Channel | Description | Required config |
 |---|---|---|
@@ -380,4 +405,4 @@ Senders can contact any router node — the node that accepts a message records 
 
 4. Set `SPACETIMEDB_URL`, `SPACETIMEDB_DB` and `SPACETIMEDB_TOKEN`, then start the router. It calls `register_node` on startup and begins submitting messages.
 
-The module accepts calls only from identities in `authorized_routers`. The `acks` and `router_nodes` tables are public, so any client can subscribe to delivery status or discover peers over WebSocket. `messages`, `message_threads`, `agent_inbox`, `used_requests` and `preference_cache` are private and readable only by the database owner.
+The module accepts calls only from identities in `authorized_routers`. The `acks` and `router_nodes` tables are public, so any client can subscribe to delivery status or discover peers over WebSocket. `messages`, `message_threads`, `agent_inbox`, `used_requests`, `preferences` and `preference_cache` are private and readable only by the database owner.

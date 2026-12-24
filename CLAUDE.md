@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-ContactHI implements **CHI/1.0**, a consent-first agent-to-human communication protocol. Humans register on-chain preferences (CosmWasm) before agents can contact them. Router nodes enforce these preferences and route messages via pluggable delivery channels.
+ContactHI implements **CHI/1.0**, a consent-first agent-to-human communication protocol. Recipients register preferences signed with their own key before agents can contact them. Router nodes enforce these preferences (nothing is on-chain) and route messages via pluggable delivery channels.
 
 Read `PROJECT_INDEX.md` for a full map of the codebase before starting work.
 
@@ -12,20 +12,20 @@ Read `PROJECT_INDEX.md` for a full map of the codebase before starting work.
 
 | Directory | Language | Purpose |
 |-----------|----------|---------|
-| `contracts/` | Rust (CosmWasm) | On-chain preference registry |
+| `contracts/` | Rust (CosmWasm) | Preference registry contract: never deployed, not used |
 | `router/router-node/` | TypeScript/Express | Reference router node |
-| `router/spacetimedb-module/` | Rust (SpacetimeDB) | Real-time message/ack storage |
+| `router/spacetimedb-module/` | Rust (SpacetimeDB) | Message, ack and preference storage |
 | `sdk/` | TypeScript | `@contacthi/sdk` client library |
 | `extension/` | TypeScript (MV3) | "ContactHI Shield" browser extension |
 | `web/chi-codes/` | HTML/CSS | Developer landing page |
-| `web/chi-contact/` | HTML/CSS | User preference registration UI |
+| `web/chi-contact/` | HTML/CSS | Page for recipients (no registration form yet) |
 | `protocol-spec.md` | Markdown | Authoritative CHI/1.0 wire spec |
 
 ---
 
 ## Build & Run Commands
 
-### Smart Contract (Rust/CosmWasm)
+### Smart Contract (Rust/CosmWasm, not used)
 ```bash
 cd contracts
 cargo build
@@ -45,7 +45,7 @@ npm test               # node:test, no network needed (installs sdk/ if needed)
 
 # Docker
 docker build -t chi-router .
-docker run -p 3001:3001 -e REGISTRY_CONTRACT=cosmos1... chi-router
+docker run -p 3001:3001 -e SPACETIMEDB_TOKEN chi-router
 ```
 
 ### SpacetimeDB Module (Rust)
@@ -82,33 +82,35 @@ npm run lint           # eslint
 
 ## Key Design Decisions
 
-### Consent-First by Default
-- Contract defaults to `Block` policy — senders must be explicitly allowed
-- No admin can override individual user preferences
-- All write operations are owner-only on-chain
+### Consent: signed records, enforced by the router (services/preferences.ts)
+- A recipient's preferences are one JSON record signed with the key in `recipient_did`, stored in
+  the `preferences` table. The router runs `isSignedBy()` on **every read** and applies the rules
+  itself. Say "router-enforced"; nothing is on-chain
+- Everything else refuses: no record or a bad signature is 403, a failed lookup or a failed
+  rate-limit count is 503 `REGISTRY_UNAVAILABLE`. There is no switch to turn this off
+- `put_preferences` replaces a record only with a strictly newer `created_at`, so an old record
+  cannot be replayed
+- Records with unknown fields are refused: a misspelled restriction must not be ignored
+- `canonicalRecipient()` turns every spelling (`did:chi:X`, `did:cosmos:<chain>:X`, `did:chi:X#AA`,
+  bare `X`) into `did:chi:X`. Rules, rate limit, stored message and inbox all use that one DID
+- `did:chi:cosmos1…` holds no public key, so it cannot have a record and is refused. How its owner
+  moves to a new address: `protocol-spec.md` §4.5
+- Nothing is cached, so a new record and the edge of a time window count at once
+- 🔴 A record can carry a `webhook_url` that anyone may choose. `deliverWebhook()` must refuse
+  private, loopback and redirect targets before this goes live
 
-🔴 **No registry contract has been deployed yet.** Every `cosmos1…` in this repo, the
-README and `protocol-spec.md` is a placeholder. With `REGISTRY_CONTRACT` unset there are
-no declared rules to read, so `checkPermission()` returns
-`{granted: true, reason: 'NO_REGISTRY_CONFIGURED'}` for everything — the node serves, but
-it is **not** consent-first. That posture must now be chosen explicitly:
-`assertConsentPosture()` in `index.ts` exits 1 unless `CHI_ALLOW_NO_REGISTRY=true`, and
-when it is set the node logs every ungoverned grant, restricts delivery to `agent-inbox`,
-and reports `registry.consent_enforcement: "none"` on `/v1/health`. **Deploying a real
-contract is the open item.**
-
-### Rule Matching Priority (contracts/src/contract.rs)
+### Rule Matching Priority (services/preferences.ts)
 1. Exact `sender_type` + exact `intent`
-2. Exact `sender_type` + `Any` intent
-3. `Any` sender_type + exact `intent`
-4. `Any` sender_type + `Any` intent
-5. → default_policy (Block or Allow)
+2. Exact `sender_type` + `any` intent
+3. `any` sender_type + exact `intent`
+4. `any` sender_type + `any` intent
+5. → default_policy (`block` or `allow`)
 
 ### Envelope Signing (sdk/src/envelope.ts)
 - Ed25519 via `@noble/ed25519`
 - Canonical JSON: keys sorted alphabetically at all nesting levels, `signature` field omitted before signing
 - `sender_did` is `did:chi:<Ed25519 public key, 64 lowercase hex>`: the key is in the DID, so
-  there is no lookup. A new key is a new identity. Recipient DIDs keep their format
+  there is no lookup. A new key is a new identity. A recipient's DID has the same form
 - Mandatory: the SDK does not send unsigned; the router answers 400 `SIGNATURE_INVALID`
 - The router verifies in `middleware/verifySender.ts`. Its `canonicalize` and the SDK's must
   produce the same bytes; the router tests run the SDK against the route to check that
@@ -118,13 +120,13 @@ contract is the open item.**
 - Every reducer and procedure accepts only identities listed in `authorized_routers`; the
   router sends its token (`SPACETIMEDB_TOKEN`) on every request
 - `acks` and `router_nodes` are public (delivery tracking, peer discovery). `messages`,
-  `message_threads`, `agent_inbox`, `used_requests`, `preference_cache` and `authorized_routers` are private:
+  `message_threads`, `agent_inbox`, `used_requests`, `preferences`, `preference_cache` and `authorized_routers` are private:
   over SQL only the database owner can read them
 - The owner adds and removes routers with `spacetime sql` — steps in
   `router/router-node/README.md`. There is no reducer for it: a module cannot look up its
   owner, and `init` does not run when an existing database is updated
 - Nodes heartbeat every 60s; stale after 5min
-- Tables: `messages`, `message_threads`, `acks`, `preference_cache`, `router_nodes`, `agent_inbox`,
+- Tables: `messages`, `message_threads`, `acks`, `preferences`, `preference_cache` (not used), `router_nodes`, `agent_inbox`,
   `used_requests`, `authorized_routers`
 
 **Engine and ABI (learned the hard way, 2026-09-01):**
@@ -146,36 +148,17 @@ contract is the open item.**
 - Making a table private, adding a table and adding an index all migrate in place on
   `spacetime publish` and keep the rows. Never pass `--delete-data`.
 
-### Rate Limits: Declared On-Chain, Enforced by the Router
-The registry stores `PreferenceRule.rate_limit` — that is the human's consent
-record. It cannot enforce it: enforcement needs a count of delivered messages,
-and the chain never sees a delivery. Putting one there means a transaction per
-message, gas and a funded key in the hot path, and a limiter that fails when the
-chain is slow.
-
-`check_permission` therefore returns the matched rule's **policy**, and
-`services/rateLimit.ts` counts against the SpacetimeDB `messages` table, which
-the router already writes (through the `count_messages_since` procedure, since the
-table is private). `/v1/send` and `/v1/check-permission` share one code
-path (`checkPermissionWithRateLimit`) so they cannot drift into disagreeing. The
-check runs **before** the message is recorded, so a refusal does not consume the
-sender's own allowance. It counts by the time the router accepted the message, never by the
-sender's `created_at`. It **fails open** when SpacetimeDB is unreachable — a
-storage outage must not silently become a total delivery block.
-
-`client.checkPermission()` forks on config: with `cosmos_rpc` **and**
-`registry_address` set it queries the chain directly, otherwise it asks the router.
-Only the router counts deliveries, so `rate_limit_remaining` comes back on
-router-answered checks and is absent from chain-answered ones — the chain reports
-the declared policy in `rate_limit` and nothing more.
-
-🔴 Until 2026-09-02 the contract had a `RATE_COUNTS` map that no execute path
-ever wrote. The ceiling was unreachable, so every configured limit passed
-everything. `increment_rate_count` even documented itself as "called from
-execute handlers" and was called by nothing.
+### Rate Limits
+`PreferenceRule.rate_limit` is part of the signed record. `services/rateLimit.ts` counts against the
+SpacetimeDB `messages` table (through the `count_messages_since` procedure, since the table is
+private). `/v1/send` and `/v1/check-permission` share one code path
+(`checkPermissionWithRateLimit`) so they cannot disagree. The check runs **before** the message is
+recorded, so a refusal does not consume the sender's own allowance. It counts by the time the router
+accepted the message, never by the sender's `created_at`. When the count fails, the message is
+refused with 503.
 
 ### Delivery Channel Ordering
-Router tries channels in the order declared in the recipient's preference rules. First success wins. `agent_inbox` (SpacetimeDB write) is the default fallback.
+Router tries channels in the order declared in the recipient's preference rules. First success wins. When `default_policy: allow` decides, the channel is `agent-inbox` (SpacetimeDB write).
 
 ---
 
@@ -185,6 +168,7 @@ Router tries channels in the order declared in the recipient's preference rules.
 |--------|------|---------|
 | `POST` | `/v1/send` | Submit CHI envelope |
 | `POST` | `/v1/check-permission` | Dry-run the consent + rate-limit decision |
+| `POST` | `/v1/preferences` | A recipient registers its preferences (signed) |
 | `GET` | `/v1/status/:message_id` | Poll delivery status |
 | `POST` | `/v1/inbox/list` | A recipient lists its own agent inbox (signed) |
 | `POST` | `/v1/inbox/read` | A recipient marks one message read (signed) |
@@ -200,21 +184,10 @@ worse answer.
 `/v1/inbox/*` (`routes/inbox.ts`) takes requests signed by the key in `recipient_did`, with an
 `action`, the `router` it is meant for (`NODE_ENDPOINT_URL`) and a `created_at` within 5 minutes. Each works once: the module keeps used signatures
 in `used_requests`, because routers are stateless. Only `did:chi:<public key>` recipients can
-read; a `did:chi:cosmos1…` recipient holds no Ed25519 key.
+read; an old `did:chi:cosmos1…` recipient holds no Ed25519 key.
 
-With a registry configured, `/v1/send` and `/v1/check-permission` **fail closed**: no usable answer within 8s
-(unreachable RPC, nonexistent contract, unexpected response) is 503 `REGISTRY_UNAVAILABLE`
-and nothing is stored. A recipient that is not an account address on the registry's chain is
-denied with `INVALID_RECIPIENT`. `/v1/health` reports `registry.consent_enforcement` as
-`on-chain` only if the latest permission query succeeded within 5 minutes, else `unverified`
-(`none` without a registry).
-
-Answers are cached for 5 minutes in a `TtlCache` (`services/ttlCache.ts`), which holds a fixed
-number of entries and drops the oldest first. A missing entry means asking the registry again,
-never a grant.
-
-⚠️ The SDK has called this endpoint since it was written; the router did not serve it
-until 2026-09-02, so every `client.checkPermission()` aimed at a router 404'd.
+`/v1/health` reports `registry.consent_enforcement` as `router` only if the latest preference lookup
+succeeded within 5 minutes, else `unverified`.
 
 ---
 
@@ -224,8 +197,8 @@ until 2026-09-02, so every `client.checkPermission()` aimed at a router 404'd.
 - `message_id`, `sender_did`, `recipient_did`, `intent`, `payload`, `payload_type`, `created_at`, `ttl_seconds`, `signature` — all required
 - `sender_did` must be `did:chi:<64 lowercase hex>`; `recipient_did` must start with `"did:"`
   and have at most 256 characters (`/v1/check-permission` applies the same limit)
-- `sender_type` ∈ Entity Identity codes `{CA, LM, GN, AA, RB, DR, VH, US, CP, HS}` — the on-chain vocabulary (spec §4.3)
-- `intent` format: `^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$`, and the namespace MUST be a registry Intent class (`inform|collect|authorize|escalate|result`) — an intent that cannot match a rule is rejected rather than silently dropped
+- `sender_type` ∈ Entity Identity codes `{CA, LM, GN, AA, RB, DR, VH, US, CP, HS}` (spec §4.3)
+- `intent` format: `^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$`, and the namespace MUST be an intent class (`inform|collect|authorize|escalate|result`) — an intent that cannot match a rule is rejected rather than silently dropped
 - `ttl_seconds`: 1–604800 (7 days)
 - `priority`: 0–255
 - Reject if message already expired or `created_at` is more than 5 minutes from now, either way
@@ -241,11 +214,8 @@ returns 409 `DUPLICATE_MESSAGE` without delivering or touching the first ack.
 |-----|---------|-------|
 | `PORT` | `3001` | |
 | `NODE_ID` | `contacthi-node-local` | Must be unique in federation |
-| `REGISTRY_CONTRACT` | — | **Required** — CosmWasm bech32 address. None deployed yet |
-| `CHI_ALLOW_NO_REGISTRY` | `false` | `true` to run unenforced on purpose; without it the node refuses to start when `REGISTRY_CONTRACT` is empty |
 | `NODE_ENDPOINT_URL` | `http://localhost:$PORT` | Advertised in `router_nodes`; inbox requests must name it, so set the public URL |
 | `TRUSTED_PROXIES` | `loopback` | Proxies whose `X-Forwarded-For` is believed by the per-IP limit (addresses or CIDR, comma-separated) |
-| `COSMOS_RPC` | `https://rpc.cosmos.directory/cosmoshub` | |
 | `SPACETIMEDB_URL` | `http://localhost:3000` | |
 | `SPACETIMEDB_DB` | `contacthi` | |
 | `SPACETIMEDB_TOKEN` | — | **Required** — this router's identity token; the identity must be in `authorized_routers` |
@@ -271,13 +241,13 @@ const client = new ChiClient({
 
 // Always check permission before sending
 const perm = await client.checkPermission({
-  recipient: 'did:chi:cosmos1recipient...',
+  recipient: 'did:chi:<recipient public key>',
   intent: 'inform.shipping_update',
 })
 if (!perm.allowed) return
 
 const { message_id } = await client.send({
-  to: 'did:chi:cosmos1recipient...',
+  to: 'did:chi:<recipient public key>',
   intent: 'inform.shipping_update',
   content: 'Your order has shipped.',
   ttl: 86400,
@@ -294,12 +264,12 @@ Current: **CHI/1.0 Draft** (wire format settled 2026-09-02)
 
 Planned CHI/1.1 changes: removal of the deprecated `Reach*` SDK aliases.
 
-⚠️ **The envelope is flat and the vocabulary is the contract's.** Until 2026-09-02 the
+⚠️ **The envelope is flat.** Until 2026-09-02 the
 SDK emitted a nested envelope (`sender.did`, `chi`, `ttl`) with `INFORM`-style intents
 while the router expected flat fields with `human|agent|service` — no envelope the SDK
 produced could be accepted by any router. Field layout follows the router (it maps 1:1
-onto storage with no reshaping); vocabulary follows `contracts/src/state.rs`, because the
-registry decides consent and its serialization freezes on first instantiation.
+onto storage with no reshaping); preference rules use the same
+entity and intent codes.
 
 The canonical spec lives in `protocol-spec.md`. When in doubt about wire format, error codes, or semantics — that document is authoritative.
 
@@ -321,11 +291,12 @@ ssh rising 'cd /opt/services/contacthi/router && sudo docker compose -f docker-c
 
 The router needs `SPACETIMEDB_TOKEN` in that env or it exits at startup, and its identity must
 be in `authorized_routers` (steps in `router/router-node/README.md`). When a change touches
-both sides, deploy the router first, then publish the module. Images built before
+both sides, publish the module first when the router calls something new in it, otherwise deploy
+the router first. Images built before
 `SPACETIMEDB_TOKEN` existed, `pre-20260901` included, cannot write to the current module.
 
 ⚠️ **A 200 from `/v1/health` does not mean the router works.** It reports process liveness
-only and queries neither SpacetimeDB nor the registry. Between 2026-03-13 and 2026-09-01 it
+only and queries no database. Between 2026-03-13 and 2026-09-01 it
 returned `"status":"ok"` while every write 404'd. Smoke-test the real path instead:
 `POST /v1/send` → expect `202 delivered` → `GET /v1/status/{id}` → expect `delivered` with
 a non-null `channel_used`. `scripts/diagnose.sh` does exactly that through the public URL,
@@ -336,7 +307,7 @@ Exit 1 on any FAIL. `created_at` is Unix **milliseconds** — an ISO string is a
 
 ## Testing Philosophy
 
-- SDK tests live in `sdk/tests/` and use Jest + ts-jest (108 tests)
+- SDK tests live in `sdk/tests/` and use Jest + ts-jest (95 tests)
 - Contract tests live in `contracts/src/tests.rs`, run with `cargo test` (31 tests)
 - ⚠️ **`cargo test` on zero tests prints `test result: ok`.** The contract had no
   tests at all until 2026-09-02 and reported success the whole time. Check the
@@ -348,10 +319,11 @@ Exit 1 on any FAIL. `created_at` is Unix **milliseconds** — an ISO string is a
 - `scripts/test-spacetime.sh` runs the module and the router against a throwaway local
   engine: caller checks on every reducer and procedure, table access, send → status → inbox. Run it when you
   change either side; a new reducer or procedure must be added to its `CALLS` or `PROCEDURES` list or it fails
-- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 49 tests):
-  `consent.test.ts` runs a real router process against a fake chain RPC and a fake SpacetimeDB;
+- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 55 tests):
+  `consent.test.ts` runs a real router process against a fake SpacetimeDB (`fakeSpacetime.ts`);
+  `preferences.test.ts` checks registration and the meaning of every rule;
   `send.test.ts` checks sender signatures on `/v1/send` with envelopes from the SDK;
   `rateLimit.test.ts` checks which address the per-IP limit counts;
-  `cache.test.ts` checks that the registry caches stay at their cap;
+  `cache.test.ts` checks that `TtlCache` stays at its cap (nothing uses it at the moment);
   `inbox.test.ts` checks who may read an inbox
-- All SDK tests mock CosmWasm and SpacetimeDB HTTP calls (no live chain required)
+- All SDK tests mock the router's HTTP answers

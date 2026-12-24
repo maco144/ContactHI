@@ -2,7 +2,7 @@
 
 TypeScript SDK for **CHI/1.0** — an open async communication protocol for the agentic era.
 
-ContactHI lets AI agents and humans send async messages to other humans, routing through a federated network of router nodes that check on-chain preference registries before delivering. Recipients control exactly who can contact them, how often, and via which channels.
+ContactHI lets AI agents and humans send async messages to other humans, routing through a federated network of router nodes that check the recipient's signed preferences before delivering. Recipients control exactly who can contact them, how often, and via which channels.
 
 ---
 
@@ -26,13 +26,13 @@ const client = new ChiClient({
 
 // Check permission before sending
 const perm = await client.checkPermission({
-  recipient: 'did:chi:cosmos1recipientaddress',
+  recipient: 'did:chi:<recipient public key>',
   intent: 'inform.shipping_update',
 })
 
 if (perm.allowed) {
   const { message_id } = await client.send({
-    to:      'did:chi:cosmos1recipientaddress',
+    to:      'did:chi:<recipient public key>',
     intent:  'inform.shipping_update',
     content: 'Your order has shipped.',
   })
@@ -68,8 +68,6 @@ const client = new ChiClient({
   sender_did:        'did:chi:<public key>',         // required for sending
   sender_type:       'AA',                           // default: 'US'
   private_key:       'hex...',                       // 32-byte ed25519 key, required for sending
-  cosmos_rpc:        'https://rpc.cosmos.network',   // for on-chain queries
-  registry_address:  'cosmos1contract...',           // CosmWasm registry address
 })
 ```
 
@@ -78,9 +76,7 @@ const client = new ChiClient({
 | `router_url` | `string` | yes | CHI router node base URL |
 | `sender_did` | `string` | for sending | Your DID: `await didFromPrivateKey(private_key)`. A new key is a new identity. |
 | `sender_type` | `EntityType` | no | Your entity type code (default `'US'`) |
-| `private_key` | `string` | for sending | hex ed25519 private key for signing envelopes |
-| `cosmos_rpc` | `string` | no | Cosmos RPC endpoint for direct on-chain reads |
-| `registry_address` | `string` | no | CosmWasm preference registry contract address |
+| `private_key` | `string` | for sending and `preferences.set` | hex ed25519 private key |
 
 ---
 
@@ -90,7 +86,7 @@ Send a message to a recipient DID.
 
 ```typescript
 const { message_id, status } = await client.send({
-  to:           'did:chi:cosmos1recipient...',  // DID or raw Cosmos address
+  to:           'did:chi:<recipient public key>',  // or the public key alone
   intent:       'inform.shipping_update',
   content:      'Your package has shipped.',
   payload_type: 'text',                           // default: 'text'
@@ -105,10 +101,9 @@ const { message_id, status } = await client.send({
 **Throws**:
 - `ConfigError` — `sender_did` or `private_key` not configured
 - `SignatureError` — `private_key` is not the key in `sender_did`
-- `CHIError('PERMISSION_DENIED')` — recipient preferences block this sender
+- `CHIError('PERMISSION_DENIED')` — recipient preferences block this sender, or the recipient has none
 - `CHIError('SENDER_BLOCKLISTED')` — sender is on recipient's blocklist
 - `CHIError('RATE_LIMIT_EXCEEDED')` — rate limit exceeded
-- `CHIError('RECIPIENT_NOT_FOUND')` — recipient has no registered DID
 - `RouterError` — unexpected router error
 
 ---
@@ -119,12 +114,12 @@ Check whether you are allowed to send to a recipient before calling `send`.
 
 ```typescript
 const result = await client.checkPermission({
-  recipient: 'did:chi:cosmos1...',
+  recipient: 'did:chi:<recipient public key>',
   intent:    'collect.survey',
 })
 
 if (!result.allowed) {
-  console.log(result.reason)  // e.g. "Rate limit exceeded"
+  console.log(result.reason)  // e.g. "RATE_LIMIT_EXCEEDED"
 }
 ```
 
@@ -135,6 +130,7 @@ interface PermissionResult {
   allowed:               boolean
   allowed_channels:      Channel[]   // which channels are permitted
   reason?:               string      // present when denied
+  rate_limit?:           number      // messages per window, when limited
   rate_limit_remaining?: number      // sends left in current window
 }
 ```
@@ -175,75 +171,36 @@ Terminal statuses: `delivered`, `read`, `responded`, `expired`, `failed`.
 
 ### `client.preferences`
 
-A `PreferencesManager` instance bound to the client's configured `sender_did`. Use this to manage your own on-chain delivery preferences; there, `sender_did` is your recipient DID (`did:chi:cosmos1...`).
+A `PreferencesManager` instance bound to the client's configured `sender_did`. Use this to set who may contact you. Your address as a recipient is the DID of your `private_key`.
 
 ---
 
 ## Preferences
 
-### Register preferences (first time)
+Your preferences are one record, signed with your key. The router stores it, checks the signature on every message, and applies the rules. Without a record it refuses every sender.
 
 ```typescript
-await client.preferences.register({
+await client.preferences.set({
+  default_policy: 'block',          // when no rule matches
   rules: [
     {
       sender_type:      'AA',       // Autonomous Agents
-      intent:           'inform.shipping_update',
-      allowed_channels: ['push', 'email'],
-      rate_limit:       { count: 10, period: 'day' },
-    },
-    {
-      sender_type:      'LM',       // Language Models
-      intent:           '*',        // any intent
+      intent:           'inform',   // the class: covers inform.shipping_update etc.
       allowed_channels: ['agent-inbox'],
+      rate_limit:       { count: 10, period_seconds: 86_400 },
+      time_window:      { start_hour: 8, start_minute: 0, end_hour: 20, end_minute: 0 },  // UTC
     },
+    { sender_type: 'LM', intent: 'any', allowed_channels: ['agent-inbox'] },
   ],
-  default_policy: 'block',          // block anything that matches no rule
-  webhook_url: 'https://myapp.example.com/chi-webhook',
+  blocklist: ['did:chi:<spammer public key>'],
 })
 ```
 
-### Update preferences
+`set` replaces the whole record, so pass every rule you want to keep. To refuse everyone, set `{ rules: [], default_policy: 'block' }`. `signPreferences(prefs, private_key)` makes the signed record without sending it.
 
-```typescript
-// Replace entire preference profile
-await client.preferences.update({
-  default_policy: 'allow',
-})
+The most specific rule applies: exact sender type before `any`, then exact intent before `any`. Blocklists take sender DIDs, for everything or for one rule.
 
-// Add a single rule
-await client.preferences.addRule({
-  sender_type:      'CA',
-  intent:           'collect.survey',
-  allowed_channels: [],  // deny all channels = effectively block this intent
-})
-
-// Remove a rule by index (0-based)
-await client.preferences.removeRule(1)
-```
-
-### Block / unblock senders
-
-```typescript
-// Block by DID
-await client.preferences.blockSender('did:chi:<spammer public key>')
-
-// Block by domain
-await client.preferences.blockSender('marketing.example.com')
-
-// Unblock
-await client.preferences.unblockSender('did:chi:<spammer public key>')
-```
-
-### Query preferences for any DID
-
-```typescript
-// Defaults to own DID
-const prefs = await client.preferences.get()
-
-// Query another DID
-const theirPrefs = await client.preferences.get('did:chi:cosmos1other...')
-```
+Old `did:chi:cosmos1...` addresses cannot sign, so messages to them are refused. If you have one, make a key, set preferences with it, and give senders `await didFromPrivateKey(private_key)`.
 
 ---
 
@@ -259,12 +216,10 @@ const reach = new ChiClient({
   sender_did:  await didFromPrivateKey(process.env.AGENT_PRIVATE_KEY!),
   sender_type: 'AA',
   private_key: process.env.AGENT_PRIVATE_KEY!,
-  cosmos_rpc:  process.env.COSMOS_RPC_URL,
-  registry_address: process.env.CHI_REGISTRY,
 })
 
 async function notify(recipient_did: string, message: string) {
-  // 1. Check permission (on-chain, no gas needed)
+  // 1. Check permission
   const perm = await reach.checkPermission({
     recipient: recipient_did,
     intent: 'inform.shipping_update',
@@ -293,26 +248,19 @@ async function notify(recipient_did: string, message: string) {
 ## DID Utilities
 
 ```typescript
-import { createDID, parseDID, resolveDID, isValidDID } from '@contacthi/sdk'
+import { createDID, parseDID, isValidDID } from '@contacthi/sdk'
 
-// Create a DID from a Cosmos address
-createDID('cosmos1abc123')
-// => 'did:chi:cosmos1abc123'
+// Create a DID from a public key
+createDID('e734…6b58')
+// => 'did:chi:e734…6b58'
 
 // Parse a DID
-parseDID('did:chi:cosmos1abc123')
-// => { method: 'chi', address: 'cosmos1abc123' }
+parseDID('did:chi:e734…6b58')
+// => { method: 'chi', address: 'e734…6b58' }
 
 // Validate
-isValidDID('did:chi:cosmos1abc123')  // true
+isValidDID('did:chi:e734…6b58')  // true
 isValidDID('did:eth:0x...')          // false
-
-// Resolve on-chain preferences for a DID
-const prefs = await resolveDID(
-  'did:chi:cosmos1recipient...',
-  'https://rpc.cosmos.network',
-  'cosmos1registry...'
-)
 ```
 
 ---
@@ -335,7 +283,7 @@ import {
 const envelope = createEnvelope({
   sender_did:    await didFromPrivateKey(privateKeyHex),
   sender_type:   'AA',
-  recipient_did: 'did:chi:cosmos1recipient...',
+  recipient_did: 'did:chi:<recipient public key>',
   intent:        'inform.shipping_update',
   content:       'Hello.',
   priority:      1,
@@ -387,7 +335,7 @@ try {
 | `PERMISSION_DENIED` | Recipient's preferences block this sender/intent |
 | `SENDER_BLOCKLISTED` | Sender is on recipient's blocklist |
 | `RATE_LIMIT_EXCEEDED` | Sender exceeded the rate limit for this recipient |
-| `RECIPIENT_NOT_FOUND` | Recipient DID is not registered on-chain |
+| `RECIPIENT_NOT_FOUND` | The router answered 404 |
 | `SIGNATURE_INVALID` | Envelope signature failed verification |
 | `SIGNING_FAILED` | Could not sign envelope (bad key) |
 | `INVALID_ENVELOPE` | Envelope failed structural validation |
@@ -440,7 +388,6 @@ try {
 ## Protocol Spec
 
 - [CHI/1.0 Protocol Specification](https://contacthi.network/spec/1.0) *(coming soon)*
-- [On-chain registry contract](../contacthi-contracts/) — CosmWasm preference registry
 - [Router node reference implementation](https://github.com/contacthi/router) *(coming soon)*
 
 ---

@@ -1,5 +1,7 @@
 # CHI Protocol — On-Chain Human Preference Registry
 
+> **Not in use.** This contract was never deployed, and no router asks it. Preferences are records signed by the recipient and enforced by the router: see [`protocol-spec.md` §5](../protocol-spec.md#5-preference-registry).
+
 A CosmWasm smart contract that lets humans register their **contact preferences on-chain**. AI agents and message routers query the contract before sending any message to determine whether they are permitted to contact a given human and via which delivery channels.
 
 This is the foundational consent layer for the ContactHI protocol: AI agents must check here before reaching out.
