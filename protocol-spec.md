@@ -718,7 +718,7 @@ Ask the router whether a sender may contact a recipient, without sending anythin
 }
 ```
 
-The decision itself is made on-chain by the registry (Section 5.4); the router holds the chain connection and a short-lived cache. A router that cannot reach the registry MUST say so in `reason` rather than returning a default.
+The decision itself is made on-chain by the registry (Section 5.4); the router holds the chain connection and a short-lived cache. A router that cannot get a decision from the registry MUST answer 503 `REGISTRY_UNAVAILABLE` rather than returning a default. A recipient DID that is not an account address on the registry's chain is denied: `allowed: false` with `reason: "INVALID_RECIPIENT"`.
 
 #### GET /v1/health
 

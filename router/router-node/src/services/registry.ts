@@ -1,4 +1,5 @@
 import { CosmWasmClient } from '@cosmjs/cosmwasm-stargate';
+import { fromBech32 } from '@cosmjs/encoding';
 import { config } from '../config';
 
 /**
@@ -152,24 +153,56 @@ async function getCosmClient(): Promise<CosmWasmClient> {
   return cosmClient;
 }
 
+const QUERY_TIMEOUT_MS = 8_000;
+
+/** Smart-query the registry. Rejects on any failure, including no answer in time. */
+async function queryRegistry(msg: Record<string, unknown>): Promise<unknown> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`no answer within ${QUERY_TIMEOUT_MS} ms`)),
+      QUERY_TIMEOUT_MS
+    );
+  });
+  const query = getCosmClient().then((client) =>
+    client.queryContractSmart(config.registry_contract, msg)
+  );
+  try {
+    return await Promise.race([query, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** When the registry last answered a permission query; 0 once a query fails. */
+let lastAnswerAt = 0;
+
+/**
+ * What /v1/health may claim. Configuring a contract address proves nothing, so
+ * `on-chain` needs a permission query answered recently and none failed since.
+ */
+export function consentEnforcement(): 'on-chain' | 'unverified' | 'none' {
+  if (!config.registry_contract) return 'none';
+  return Date.now() - lastAnswerAt < CACHE_TTL_MS ? 'on-chain' : 'unverified';
+}
+
 /**
  * Fetch the full preference profile for a recipient. Used for channel endpoint
  * data during delivery, NOT for the permission decision — that is `checkPermission`.
  * Returns null if the recipient has no profile.
  */
-export async function getPreferences(address: string): Promise<HumanPreferences | null> {
+export async function getPreferences(recipient_did: string): Promise<HumanPreferences | null> {
+  if (!config.registry_contract) return null;
+  const address = recipientToAddress(recipient_did);
+  if (!address) return null;
+
   const cached = prefCache.get(address);
   if (cached && Date.now() < cached.expires) {
     return cached.value;
   }
 
-  if (!config.registry_contract) {
-    return null;
-  }
-
   try {
-    const client = await getCosmClient();
-    const result = (await client.queryContractSmart(config.registry_contract, {
+    const result = (await queryRegistry({
       get_preferences: { address },
     })) as HumanPreferences | null;
 
@@ -192,6 +225,10 @@ export async function getPreferences(address: string): Promise<HumanPreferences 
  * Rule evaluation happens on-chain (contracts/src/contract.rs::check_permission),
  * which is the only place that can see the recipient's rules, blocklists, rate
  * limits and time windows. This function translates vocabularies and caches.
+ *
+ * Throws when the registry gives no usable answer: without a decision there is
+ * nothing to route on (protocol-spec.md §11.3), and callers answer
+ * 503 REGISTRY_UNAVAILABLE.
  */
 export async function checkPermission(
   sender_did: string,
@@ -214,7 +251,6 @@ export async function checkPermission(
     };
   }
 
-  const recipientAddress = didToAddress(recipient_did);
   const entityCode = toEntityCode(sender_type);
   const chainIntent = toChainIntent(intent);
 
@@ -225,6 +261,11 @@ export async function checkPermission(
     };
   }
 
+  const recipientAddress = recipientToAddress(recipient_did);
+  if (!recipientAddress) {
+    return { granted: false, reason: 'INVALID_RECIPIENT' };
+  }
+
   const cacheKey = `${sender_did}|${entityCode}|${recipientAddress}|${chainIntent}`;
   const cached = permCache.get(cacheKey);
   if (cached && Date.now() < cached.expires) {
@@ -233,8 +274,7 @@ export async function checkPermission(
 
   let response: ChainPermissionResponse;
   try {
-    const client = await getCosmClient();
-    response = (await client.queryContractSmart(config.registry_contract, {
+    response = (await queryRegistry({
       check_permission: {
         sender_did,
         sender_type: entityCode,
@@ -242,11 +282,15 @@ export async function checkPermission(
         intent: chainIntent,
       },
     })) as ChainPermissionResponse;
+    if (typeof response?.allowed !== 'boolean') {
+      throw new Error('answer is not a PermissionResponse');
+    }
+    lastAnswerAt = Date.now();
   } catch (err) {
-    // Registry unreachable — fail open so a chain outage does not halt all
-    // routing. A *reachable* registry that denies is honoured below.
-    console.warn('[registry] Falling back to allow-all due to registry error:', err);
-    return { granted: true, reason: 'REGISTRY_UNAVAILABLE' };
+    lastAnswerAt = 0;
+    throw new Error(
+      `Registry query failed: ${err instanceof Error ? err.message : String(err)}`
+    );
   }
 
   const result: PermissionResult = response.allowed
@@ -269,8 +313,27 @@ export async function checkPermission(
 // Helpers
 // ---------------------------------------------------------------------------
 
-function didToAddress(did: string): string {
-  // did:chi:<address> / did:cosmos:<chain>:<address> → <address>
-  const parts = did.split(':');
-  return parts[parts.length - 1];
+/**
+ * did:chi:<address> / did:cosmos:<chain>:<address> → <address>, or null when it
+ * is not an account address on the registry's chain. An entity-type fragment
+ * (`#AA`, spec §4.2) is dropped, and a bare address is accepted: the SDK passes
+ * one through when it asks for a permission check. The contract cannot hold
+ * preferences for such a recipient, so the sender is denied, not told to retry.
+ */
+function recipientToAddress(did: string): string | null {
+  // Outside the try: a malformed REGISTRY_CONTRACT is our fault, not the recipient's.
+  const { prefix } = fromBech32(config.registry_contract);
+  try {
+    const [id, type, ...rest] = did.split('#');
+    if (rest.length || (type !== undefined && !toEntityCode(type))) return null;
+    const address = id.slice(id.lastIndexOf(':') + 1);
+    const decoded = fromBech32(address);
+    const valid =
+      decoded.prefix === prefix &&
+      [20, 32].includes(decoded.data.length) &&
+      address === address.toLowerCase(); // the contract accepts only the normalized form
+    return valid ? address : null;
+  } catch {
+    return null;
+  }
 }

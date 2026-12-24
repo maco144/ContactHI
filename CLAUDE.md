@@ -41,6 +41,7 @@ npm install
 npm run build          # tsc compile to dist/
 npm start              # node dist/index.js
 npm run dev            # ts-node src/index.ts (if configured)
+npm test               # node:test, no network needed
 
 # Docker
 docker build -t chi-router .
@@ -187,7 +188,14 @@ Router tries channels in the order declared in the recipient's preference rules.
 answers `{allowed, allowed_channels, reason, rate_limit?, rate_limit_remaining?}`. A
 sender at its ceiling comes back `allowed: false` with `reason:
 'RATE_LIMIT_EXCEEDED'` — saying otherwise here only to refuse at `/v1/send` is the
-worse answer. 503 `REGISTRY_UNAVAILABLE` when the decision cannot be evaluated.
+worse answer.
+
+With a registry configured, both endpoints **fail closed**: no usable answer within 8s
+(unreachable RPC, nonexistent contract, unexpected response) is 503 `REGISTRY_UNAVAILABLE`
+and nothing is stored. A recipient that is not an account address on the registry's chain is
+denied with `INVALID_RECIPIENT`. `/v1/health` reports `registry.consent_enforcement` as
+`on-chain` only if the latest permission query succeeded within 5 minutes, else `unverified`
+(`none` without a registry).
 
 ⚠️ The SDK has called this endpoint since it was written; the router did not serve it
 until 2026-09-02, so every `client.checkPermission()` aimed at a router 404'd.
@@ -296,7 +304,7 @@ both sides, deploy the router first, then publish the module. Images built befor
 `SPACETIMEDB_TOKEN` existed, `pre-20260901` included, cannot write to the current module.
 
 ⚠️ **A 200 from `/v1/health` does not mean the router works.** It reports process liveness
-only and touches neither SpacetimeDB nor the registry. Between 2026-03-13 and 2026-09-01 it
+only and queries neither SpacetimeDB nor the registry. Between 2026-03-13 and 2026-09-01 it
 returned `"status":"ok"` while every write 404'd. Smoke-test the real path instead:
 `POST /v1/send` → expect `202 delivered` → `GET /v1/status/{id}` → expect `delivered` with
 a non-null `channel_used`. `scripts/diagnose.sh` does exactly that through the public URL,
@@ -319,5 +327,6 @@ Exit 1 on any FAIL. `created_at` is Unix **milliseconds** — an ISO string is a
 - `scripts/test-spacetime.sh` runs the module and the router against a throwaway local
   engine: caller checks on every reducer, table access, send → status. Run it when you
   change either side; a new reducer must be added to its `CALLS` list or it fails
-- Router node has no unit tests yet
+- Router tests live in `router/router-node/tests/`, run with `npm test` (12 tests): a real
+  router process against a fake chain RPC and a fake SpacetimeDB
 - All SDK tests mock CosmWasm and SpacetimeDB HTTP calls (no live chain required)

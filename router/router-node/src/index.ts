@@ -1,4 +1,5 @@
 import express from 'express';
+import { fromBech32 } from '@cosmjs/encoding';
 import { config } from './config';
 import { healthRouter } from './routes/health';
 import { sendRouter } from './routes/send';
@@ -85,7 +86,15 @@ app.use((err: Error, _req: express.Request, res: express.Response, _next: expres
  * consent-first router. Running in that posture has to be chosen explicitly.
  */
 function assertConsentPosture(): void {
-  if (config.registry_contract) return;
+  if (config.registry_contract) {
+    try {
+      fromBech32(config.registry_contract);
+      return;
+    } catch {
+      console.error('[startup] REGISTRY_CONTRACT is not a valid bech32 address. Refusing to start.');
+      process.exit(1);
+    }
+  }
 
   if (!config.allow_no_registry) {
     console.error(

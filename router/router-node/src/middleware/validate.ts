@@ -73,14 +73,14 @@ export function validateEnvelope(
   }
 
   // DID format: must start with "did:"
-  if (!body.sender_did!.startsWith('did:')) {
+  if (typeof body.sender_did !== 'string' || !body.sender_did.startsWith('did:')) {
     res.status(400).json({
       error: 'INVALID_DID',
       message: `sender_did must be a valid DID (e.g. "did:cosmos:abc123...").`,
     });
     return;
   }
-  if (!body.recipient_did!.startsWith('did:')) {
+  if (typeof body.recipient_did !== 'string' || !body.recipient_did.startsWith('did:')) {
     res.status(400).json({
       error: 'INVALID_DID',
       message: `recipient_did must be a valid DID.`,

@@ -8,6 +8,8 @@
 #
 # Usage: scripts/diagnose.sh            (needs `ssh rising`, curl, jq)
 #   CHI_URL=https://… CHI_HOST=… CHI_NODE_ID=… to point it elsewhere.
+#   CHI_RECIPIENT=did:chi:… is required once a registry is configured: an account
+#   whose preferences allow this sender (did:chi:diagnose, AA, inform).
 # Exit 0 = no FAIL (WARNs allowed), 1 = something is broken.
 #
 # Leaves one message in agent_inbox per run, from did:chi:diagnose.
@@ -18,6 +20,7 @@ CHI_URL="${CHI_URL:-https://chi.delivery}"
 CHI_HOST="${CHI_HOST:-rising}"
 CHI_NODE_ID="${CHI_NODE_ID:-chi-router-baremetal-1}"
 STDB_DB="${STDB_DB:-contacthi}"
+CHI_RECIPIENT="${CHI_RECIPIENT:-did:chi:diagnose-recipient}"
 
 if [ -t 1 ]; then G=$'\e[32m' Y=$'\e[33m' R=$'\e[31m' D=$'\e[2m' N=$'\e[0m'; else G= Y= R= D= N=; fi
 FAILS=0 WARNS=0
@@ -37,20 +40,20 @@ if [ "$(jq -r '.status // empty' <<<"$health" 2>/dev/null)" = ok ]; then
   ok "health 200 (liveness only — the checks below are the real ones)"
   node_in_health=$(jq -r .node_id <<<"$health")
   [ "$node_in_health" = "$CHI_NODE_ID" ] || warn "health reports node_id=$node_in_health, expected $CHI_NODE_ID"
-  if [ "$(jq -r '.registry.consent_enforcement // "enforced"' <<<"$health")" = none ]; then
-    warn "consent NOT enforced — no registry contract; every send is granted (CHI_ALLOW_NO_REGISTRY)"
-  else
-    ok "registry contract $(jq -r .registry.contract <<<"$health")"
-  fi
+  case "$(jq -r '.registry.consent_enforcement' <<<"$health")" in
+    none) warn "consent NOT enforced — no registry contract; every send is granted (CHI_ALLOW_NO_REGISTRY)" ;;
+    on-chain) ok "registry contract $(jq -r .registry.contract <<<"$health") is answering" ;;
+    *) warn "registry contract $(jq -r .registry.contract <<<"$health") has not answered a permission query recently" ;;
+  esac
 else
   fail "health: ${health:-no response}"
 fi
 
 msg_id="diag-$(date +%s)-$$"
-envelope=$(jq -nc --arg id "$msg_id" --argjson now "$(date +%s%3N)" '{
+envelope=$(jq -nc --arg id "$msg_id" --arg to "$CHI_RECIPIENT" --argjson now "$(date +%s%3N)" '{
   version: "1.0", message_id: $id,
   sender_did: "did:chi:diagnose", sender_type: "AA",
-  recipient_did: "did:chi:diagnose-recipient",
+  recipient_did: $to,
   intent: "inform.diagnostic",
   payload: "scripts/diagnose.sh smoke test", payload_type: "text/plain",
   created_at: $now, ttl_seconds: 300 }')
