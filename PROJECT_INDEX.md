@@ -234,7 +234,6 @@ you change consent logic and nothing goes red, the test you need does not exist 
 | `express` | 4.18 | Router HTTP server |
 | `cosmwasm-std` | 1.5 | Rust CosmWasm contract SDK |
 | `cw-storage-plus` | 1.2 | Contract storage abstractions |
-| `uuid` | 9.0 | Router message ID generation (the SDK uses `sdk/src/uuid.ts`) |
 
 ---
 
