@@ -206,11 +206,13 @@ refuses to start without it. Consent has no setting: the router always enforces 
 | `sdk/tests/client.test.ts` | 33 | ChiClient — send, checkPermission, waitForAck |
 | `sdk/tests/preferences.test.ts` | 10 | signPreferences, PreferencesManager |
 | `sdk/tests/setup.ts` | — | Jest global setup |
-| `router/router-node/tests/consent.test.ts` | 11 | No record, bad signature, failed lookup, one limit for every spelling, health claims (`npm test`) |
+| `router/router-node/tests/consent.test.ts` | 12 | No record, bad signature, failed lookup, one limit for every spelling, health claims (`npm test`) |
 | `router/router-node/tests/preferences.test.ts` | 11 | Registration (forged, altered, older, malformed) and rule matching (`npm test`) |
-| `router/router-node/tests/send.test.ts` | 11 | Sender signature and DID checks on `/v1/send`, with envelopes from the SDK (`npm test`) |
+| `router/router-node/tests/send.test.ts` | 15 | Sender signature and DID checks on `/v1/send`, with envelopes from the SDK (`npm test`) |
 | `router/router-node/tests/rateLimit.test.ts` | 3 | Which address the per-IP limit counts (`npm test`) |
+| `router/router-node/tests/inbox.test.ts` | 13 | Who may read an inbox (`npm test`) |
 | `router/router-node/tests/cache.test.ts` | 2 | `TtlCache` stays at its cap (`npm test`) |
+| `router/router-node/tests/nullcone.test.ts` | 4 | How long and how many threat-feed answers are remembered (`npm test`) |
 
 The consent tests drive a real router process against a fake SpacetimeDB.
 `scripts/test-spacetime.sh` runs the router against a local engine.
