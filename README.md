@@ -31,7 +31,7 @@ Agent                    Router Node              Registry (CosmWasm)
 
 - **Consent-first by default** — the registry defaults to `Block`; senders must be explicitly allowed.
 - **User-owned preferences** — rules live on-chain (CosmWasm). No admin, company, or router can override an individual's settings.
-- **Stateless, federated routers** — any node can route any message; shared state lives in SpacetimeDB, so inboxes and dashboards update in real time.
+- **Stateless, federated routers** — any node can route any message; shared state lives in SpacetimeDB, so any node can report delivery status in real time.
 - **Pluggable delivery** — push, SMS, email, webhook, in-app, or agent-inbox. The recipient decides the channel order.
 
 ---
@@ -139,7 +139,7 @@ When a router asks the registry whether a sender may reach a recipient, rules ar
 
 ### Delivery
 
-The router tries delivery channels in the order declared in the recipient's rules. First success wins; `agent_inbox` (a SpacetimeDB write) is the default fallback. Because router nodes are stateless and SpacetimeDB tables are publicly readable, clients can subscribe to their inbox in real time.
+The router tries delivery channels in the order declared in the recipient's rules. First success wins; `agent_inbox` (a SpacetimeDB write) is the default fallback. Router nodes are stateless; message, inbox and preference tables are private to the database, while delivery acks are publicly readable, so clients can subscribe to delivery status in real time.
 
 ---
 
@@ -170,6 +170,7 @@ Router node environment variables:
 | `COSMOS_RPC` | `https://rpc.cosmos.directory/cosmoshub` | |
 | `SPACETIMEDB_URL` | `http://localhost:3000` | |
 | `SPACETIMEDB_DB` | `contacthi` | |
+| `SPACETIMEDB_TOKEN` | — | **Required** — router identity token, see [router README](router/router-node/README.md#connecting-to-spacetimedb) |
 | `NULLCONE_URL` | — | Threat-feed check; fails open if unavailable |
 | `FCM_KEY` | — | Firebase push (optional) |
 | `TWILIO_ACCOUNT_SID` / `AUTH_TOKEN` / `FROM` | — | SMS (optional) |
@@ -198,7 +199,8 @@ cd sdk && npm install && npm test && npm run lint
 # Contract
 cd contracts && cargo test
 
-# Router node — no automated tests yet; integration-test via curl
+# Router node + SpacetimeDB module, against a throwaway local engine (2.0.4)
+STDB_BIN=/path/to/spacetimedb-standalone scripts/test-spacetime.sh
 ```
 
 SDK tests (Jest + ts-jest) mock CosmWasm and SpacetimeDB, so no live chain is required.

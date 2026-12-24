@@ -105,8 +105,21 @@ function assertConsentPosture(): void {
   );
 }
 
+/** Every reducer checks its caller, so a node without a token cannot do anything. */
+function assertSpacetimeToken(): void {
+  if (config.spacetimedb_token) return;
+
+  console.error(
+    '[startup] SPACETIMEDB_TOKEN is not set. The database accepts writes only from\n' +
+      '          authorized routers. Refusing to start. See "Connecting to SpacetimeDB"\n' +
+      '          in router/router-node/README.md for how to create and authorize a token.'
+  );
+  process.exit(1);
+}
+
 async function main() {
   assertConsentPosture();
+  assertSpacetimeToken();
 
   // Register this node with SpacetimeDB on startup
   try {

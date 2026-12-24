@@ -46,6 +46,7 @@ The server starts on port 3001 by default.
 | `REGISTRY_CONTRACT` | _(required)_ | Bech32 address of the preference registry contract |
 | `SPACETIMEDB_URL` | `http://localhost:3000` | SpacetimeDB server URL |
 | `SPACETIMEDB_DB` | `contacthi` | SpacetimeDB database name |
+| `SPACETIMEDB_TOKEN` | _(required)_ | This router's SpacetimeDB identity token — see [Connecting to SpacetimeDB](#connecting-to-spacetimedb) |
 | `NULLCONE_URL` | `https://nullcone.example.com` | Nullcone threat feed API base URL |
 | `FCM_KEY` | _(optional)_ | Firebase Cloud Messaging server key (enables push) |
 | `TWILIO_ACCOUNT_SID` | _(optional)_ | Twilio account SID (enables SMS) |
@@ -64,6 +65,7 @@ docker run -d \
   -e NODE_ID=my-router-1 \
   -e REGISTRY_CONTRACT=cosmos1abc...xyz \
   -e SPACETIMEDB_URL=http://spacetimedb:3000 \
+  -e SPACETIMEDB_TOKEN \
   -e NULLCONE_URL=https://nullcone.example.com \
   contacthi/router-node:latest
 ```
@@ -81,6 +83,7 @@ services:
       REGISTRY_CONTRACT: cosmos1abc...xyz
       SPACETIMEDB_URL: http://spacetimedb:3000
       SPACETIMEDB_DB: contacthi
+      SPACETIMEDB_TOKEN: ${SPACETIMEDB_TOKEN}
       NULLCONE_URL: https://nullcone.example.com
 ```
 
@@ -265,8 +268,20 @@ Senders can contact any router node — the node that accepts a message records 
    spacetime publish contacthi --server http://localhost:3000 ./spacetimedb-module
    ```
 
-2. Set `SPACETIMEDB_URL` and `SPACETIMEDB_DB` environment variables.
+2. Create an identity for this router. The token is a secret: keep it in the router's environment, never in the repo.
+   ```bash
+   (umask 077; curl -s -X POST http://localhost:3000/v1/identity > router-identity.json)   # {"identity": "c200…", "token": "…"}
+   ```
 
-3. The router node will call `register_node` on startup and begin submitting messages automatically.
+3. Authorize that identity, as the database owner (the identity that published the module):
+   ```bash
+   spacetime sql --server http://localhost:3000 contacthi \
+     "INSERT INTO authorized_routers (identity, label) VALUES (0x<identity>, 'my-router-1')"
+   # to remove it again:
+   spacetime sql --server http://localhost:3000 contacthi \
+     "DELETE FROM authorized_routers WHERE identity = 0x<identity>"
+   ```
 
-The SpacetimeDB tables (`messages`, `acks`, `preference_cache`, `router_nodes`) are all public, meaning any authenticated client can subscribe to real-time updates via WebSocket. This enables dashboards, sender-side delivery tracking, and agent-side inbox subscriptions without additional infrastructure.
+4. Set `SPACETIMEDB_URL`, `SPACETIMEDB_DB` and `SPACETIMEDB_TOKEN`, then start the router. It calls `register_node` on startup and begins submitting messages.
+
+The module accepts calls only from identities in `authorized_routers`. The `acks` and `router_nodes` tables are public, so any client can subscribe to delivery status or discover peers over WebSocket. `messages`, `message_threads`, `agent_inbox` and `preference_cache` are private and readable only by the database owner.

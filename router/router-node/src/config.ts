@@ -9,6 +9,9 @@ export const config = {
   allow_no_registry: process.env.CHI_ALLOW_NO_REGISTRY === 'true',
   spacetimedb_url: process.env.SPACETIMEDB_URL || 'http://localhost:3000',
   spacetimedb_db: process.env.SPACETIMEDB_DB || 'contacthi',
+  // This router's SpacetimeDB identity token. Its identity must be listed in the
+  // module's `authorized_routers` table. A secret: never log it or serve it.
+  spacetimedb_token: process.env.SPACETIMEDB_TOKEN || '',
   nullcone_url: process.env.NULLCONE_URL || 'https://nullcone.example.com',
   // Delivery channel configs
   fcm_key: process.env.FCM_KEY || '',

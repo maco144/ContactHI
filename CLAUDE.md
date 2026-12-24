@@ -110,9 +110,17 @@ contract is the open item.**
 
 ### SpacetimeDB as Shared State
 - All router nodes are stateless — shared state lives in SpacetimeDB
-- Tables are publicly readable → real-time subscriptions for inbox/dashboards
+- Every reducer and procedure accepts only identities listed in `authorized_routers`; the
+  router sends its token (`SPACETIMEDB_TOKEN`) on every request
+- `acks` and `router_nodes` are public (delivery tracking, peer discovery). `messages`,
+  `message_threads`, `agent_inbox`, `preference_cache` and `authorized_routers` are private:
+  over SQL only the database owner can read them
+- The owner adds and removes routers with `spacetime sql` — steps in
+  `router/router-node/README.md`. There is no reducer for it: a module cannot look up its
+  owner, and `init` does not run when an existing database is updated
 - Nodes heartbeat every 60s; stale after 5min
-- Tables: `messages`, `acks`, `preference_cache`, `router_nodes`, `agent_inbox`
+- Tables: `messages`, `message_threads`, `acks`, `preference_cache`, `router_nodes`, `agent_inbox`,
+  `authorized_routers`
 
 **Engine and ABI (learned the hard way, 2026-09-01):**
 - `Cargo.toml` pins `spacetimedb = "=2.0.4"` to match the engine byte for byte. `"2.0"`
@@ -128,6 +136,10 @@ contract is the open item.**
 - Reducers take scalar args, so the router sends a flat positional array. **Argument order
   in `spacetime.ts` must match the reducer signature in `lib.rs`** — nothing checks this
   for you.
+- A reducer that returns `Err` answers HTTP 530. A procedure's `Err` is an ordinary value:
+  HTTP 200 with `[1, "reason"]`, against `[0, value]` for `Ok`.
+- Making a table private, adding a table and adding an index all migrate in place on
+  `spacetime publish` and keep the rows. Never pass `--delete-data`.
 
 ### Rate Limits: Declared On-Chain, Enforced by the Router
 The registry stores `PreferenceRule.rate_limit` — that is the human's consent
@@ -138,7 +150,8 @@ chain is slow.
 
 `check_permission` therefore returns the matched rule's **policy**, and
 `services/rateLimit.ts` counts against the SpacetimeDB `messages` table, which
-the router already writes. `/v1/send` and `/v1/check-permission` share one code
+the router already writes (through the `count_messages_since` procedure, since the
+table is private). `/v1/send` and `/v1/check-permission` share one code
 path (`checkPermissionWithRateLimit`) so they cannot drift into disagreeing. The
 check runs **before** the message is recorded, so a refusal does not consume the
 sender's own allowance. It **fails open** when SpacetimeDB is unreachable — a
@@ -206,6 +219,7 @@ until 2026-09-02, so every `client.checkPermission()` aimed at a router 404'd.
 | `COSMOS_RPC` | `https://rpc.cosmos.directory/cosmoshub` | |
 | `SPACETIMEDB_URL` | `http://localhost:3000` | |
 | `SPACETIMEDB_DB` | `contacthi` | |
+| `SPACETIMEDB_TOKEN` | — | **Required** — this router's identity token; the identity must be in `authorized_routers` |
 | `NULLCONE_URL` | `https://nullcone.example.com` | Fails open if unavailable |
 | `FCM_KEY` | — | Firebase push (optional) |
 | `TWILIO_ACCOUNT_SID/AUTH_TOKEN/FROM` | — | SMS (optional) |
@@ -297,5 +311,8 @@ Exit 1 on any FAIL. `created_at` is Unix **milliseconds** — an ISO string is a
   making `default_policy: Block` allow, or making the blocklist never match each
   fail 3–4 tests. If you change consent logic and nothing goes red, the test
   you need does not exist yet.
-- Router node has no automated tests yet (manual integration testing via curl)
+- `scripts/test-spacetime.sh` runs the module and the router against a throwaway local
+  engine: caller checks on every reducer, table access, send → status. Run it when you
+  change either side; a new reducer must be added to its `CALLS` list or it fails
+- Router node has no unit tests yet
 - All SDK tests mock CosmWasm and SpacetimeDB HTTP calls (no live chain required)
