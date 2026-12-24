@@ -1,3 +1,6 @@
+import { lookup } from 'node:dns/promises';
+import { request } from 'node:https';
+import { BlockList, isIP } from 'node:net';
 import { config } from '../config';
 import { ChiEnvelope } from '../middleware/validate';
 import { writeToAgentInbox } from './spacetime';
@@ -187,44 +190,134 @@ export async function deliverEmail(
 // Webhook
 // ---------------------------------------------------------------------------
 
+/**
+ * Addresses a webhook may reach. Anyone who registers preferences chooses the URL, so
+ * everything that is not plainly public internet is refused: IPv4 special-purpose ranges,
+ * and every IPv6 address outside global unicast (2000::/3), which takes in loopback,
+ * link-local, unique-local, multicast, IPv4-mapped and NAT64. Inside 2000::/3 the IETF
+ * block (Teredo among it), documentation and 6to4 are refused as well.
+ */
+const PUBLIC_IPV6 = new BlockList();
+PUBLIC_IPV6.addSubnet('2000::', 3, 'ipv6');
+const NOT_PUBLIC = new BlockList();
+for (const [net, bits] of [
+  ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16],
+  ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.0.2.0', 24], ['192.88.99.0', 24], ['192.168.0.0', 16],
+  ['192.31.196.0', 24], ['192.52.193.0', 24], ['192.175.48.0', 24],
+  ['198.18.0.0', 15], ['198.51.100.0', 24], ['203.0.113.0', 24], ['224.0.0.0', 4], ['240.0.0.0', 4],
+] as const) NOT_PUBLIC.addSubnet(net, bits, 'ipv4');
+for (const [net, bits] of [['2001::', 23], ['2001:db8::', 32], ['2002::', 16], ['3fff::', 20]] as const) {
+  NOT_PUBLIC.addSubnet(net, bits, 'ipv6');
+}
+
+export function isPublicAddress(address: string): boolean {
+  const family = isIP(address);
+  if (family === 4) return !NOT_PUBLIC.check(address, 'ipv4');
+  if (family === 6) return PUBLIC_IPV6.check(address, 'ipv6') && !NOT_PUBLIC.check(address, 'ipv6');
+  return false;
+}
+
+export interface WebhookNet {
+  /** Every address the name resolves to. */
+  resolve(hostname: string): Promise<{ address: string; family: number }[]>;
+  isPublic(address: string): boolean;
+  /** For tests only: an extra trusted CA and a shorter time limit. */
+  ca?: string;
+  timeout_ms?: number;
+}
+
+const systemNet: WebhookNet = {
+  resolve: (hostname) => lookup(hostname, { all: true, verbatim: true }),
+  isPublic: isPublicAddress,
+};
+
+const WEBHOOK_TIMEOUT_MS = 10_000;
+
+/** Rejects once `signal` aborts, so a slow DNS answer cannot outlast the time limit. */
+function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    if (signal.aborted) return abort();
+    signal.addEventListener('abort', abort, { once: true });
+    work.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+  });
+}
+
+/**
+ * POST to the recipient's webhook. The name is resolved once; if any address it has is not
+ * public, nothing is sent. The connection goes to the address that was checked, while TLS
+ * still verifies the certificate against the name. Redirects are not followed, the body of
+ * the answer is never read, and the whole request, DNS included, has 10 seconds.
+ *
+ * Every failure before an answer reads `WEBHOOK_FAILED` for the sender, so the answer does not
+ * show what the name resolved to or tell an internal host from an unreachable one. The reason
+ * goes to the log.
+ */
 export async function deliverWebhook(
   webhookUrl: string,
-  message: ChiEnvelope
+  message: ChiEnvelope,
+  net: WebhookNet = systemNet
 ): Promise<DeliveryResult> {
+  const failed = (reason: string): DeliveryResult => {
+    console.warn(`[delivery] message_id=${message.message_id} webhook refused or failed: ${reason}`);
+    return { success: false, channel: 'webhook', error: 'WEBHOOK_FAILED' };
+  };
+  const signal = AbortSignal.timeout(net.timeout_ms ?? WEBHOOK_TIMEOUT_MS);
   try {
-    const { default: fetch } = await import('node-fetch');
+    const url = new URL(webhookUrl);
+    if (url.protocol !== 'https:') return failed('NOT_HTTPS');
+    const hostname = url.hostname.replace(/^\[(.*)\]$/, '$1');
+    const literal = isIP(hostname);
+    const addresses = literal
+      ? [{ address: hostname, family: literal }]
+      : await untilAborted(net.resolve(hostname), signal);
+    if (addresses.length === 0) return failed('NO_ADDRESS');
+    if (!addresses.every((a) => net.isPublic(a.address))) return failed('NOT_PUBLIC_ADDRESS');
+    const { address, family } = addresses[0];
 
-    const response = await fetch(webhookUrl, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Chi-Message-ID': message.message_id,
-        'X-Chi-Version': '1.0',
-      },
-      body: JSON.stringify({
-        chi_version: '1.0',
-        message_id: message.message_id,
-        sender_did: message.sender_did,
-        sender_type: message.sender_type,
-        intent: message.intent,
-        payload_type: message.payload_type,
-        payload: message.payload,
-        created_at: message.created_at,
-      }),
-      signal: AbortSignal.timeout(10_000),
+    const body = JSON.stringify({
+      chi_version: '1.0',
+      message_id: message.message_id,
+      sender_did: message.sender_did,
+      sender_type: message.sender_type,
+      intent: message.intent,
+      payload_type: message.payload_type,
+      payload: message.payload,
+      created_at: message.created_at,
+    });
+    const status = await new Promise<number>((resolve, reject) => {
+      const req = request({
+        hostname,
+        port: url.port || 443,
+        path: url.pathname + url.search,
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(body),
+          'X-Chi-Message-ID': message.message_id,
+          'X-Chi-Version': '1.0',
+        },
+        // Connect to the checked addresses and nowhere else; the name stays for TLS and Host.
+        lookup: ((_name: string, options: { all?: boolean }, callback: (...args: unknown[]) => void) =>
+          options.all ? callback(null, addresses) : callback(null, address, family)) as never,
+        agent: false,
+        ca: net.ca,
+        signal,
+      }, (res) => {
+        resolve(res.statusCode ?? 0);
+        req.destroy(); // the answer's body is not read
+      });
+      req.on('error', reject);
+      req.end(body);
     });
 
-    if (!response.ok) {
-      return {
-        success: false,
-        channel: 'webhook',
-        error: `WEBHOOK_HTTP_${response.status}`,
-      };
+    if (status < 200 || status > 299) {
+      return { success: false, channel: 'webhook', error: `WEBHOOK_HTTP_${status}` };
     }
-
     return { success: true, channel: 'webhook' };
   } catch (err) {
-    return { success: false, channel: 'webhook', error: String(err) };
+    const code = (err as NodeJS.ErrnoException)?.code;
+    return failed(typeof code === 'string' ? code : (err as Error)?.name ?? 'ERROR');
   }
 }
 
