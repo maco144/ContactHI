@@ -1,7 +1,8 @@
 /**
  * POST /v1/send accepts an envelope only when the sender signed it. Envelopes
  * come from the real SDK, so these tests also hold the two canonical JSON
- * implementations together. SpacetimeDB is a local stub that records calls.
+ * implementations together. SpacetimeDB is a local stub that records calls and
+ * refuses a repeated message_id as the module does.
  */
 import { after, before, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -18,6 +19,7 @@ const RECIPIENT = 'did:chi:cosmos1recipient';
 
 let router: Server, database: Server, url: string;
 let calls: string[] = [];
+let submitted = new Map<string, unknown[]>(); // message_id → submit_message arguments
 
 const listen = (server: Server) =>
   new Promise<string>((resolve) =>
@@ -27,9 +29,17 @@ const listen = (server: Server) =>
   );
 
 before(async () => {
-  database = createServer((req, res) => {
-    calls.push(req.url!.split('/').pop()!);
-    res.end();
+  database = createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    const name = req.url!.split('/').pop()!;
+    calls.push(name);
+    if (name === 'submit_message') {
+      const args = JSON.parse(body);
+      if (submitted.has(args[0])) res.statusCode = 530;
+      else submitted.set(args[0], args);
+    }
+    res.end(res.statusCode === 530 ? 'duplicate message_id' : '');
   });
   process.env.SPACETIMEDB_URL = await listen(database);
   process.env.REGISTRY_CONTRACT = '';
@@ -51,9 +61,10 @@ after(() => {
 });
 beforeEach(() => {
   calls = [];
+  submitted = new Map();
 });
 
-async function signed(content: unknown = 'hi') {
+async function signed(content: unknown = 'hi', changes: { created_at?: number } = {}) {
   const envelope = createEnvelope({
     sender_did: await didFromPrivateKey(KEY),
     sender_type: 'AA',
@@ -61,7 +72,7 @@ async function signed(content: unknown = 'hi') {
     intent: 'inform.test',
     content,
   });
-  return signEnvelope(envelope, KEY);
+  return signEnvelope({ ...envelope, ...changes }, KEY);
 }
 
 async function post(path: string, body: unknown) {
@@ -106,6 +117,39 @@ test('valid signature: 202, whatever the payload holds', async () => {
 test('key order on the wire does not matter', async () => {
   const reversed = Object.fromEntries(Object.entries(await signed()).reverse());
   assert.equal((await post('/v1/send', reversed)).status, 202);
+});
+
+test('repeated message_id: 409, not delivered again, first status left alone', async () => {
+  const envelope = await signed();
+  assert.equal((await post('/v1/send', envelope)).status, 202);
+  calls = [];
+  const again = await post('/v1/send', envelope);
+  assert.deepEqual([again.status, again.body.error], [409, 'DUPLICATE_MESSAGE']);
+  assert.deepEqual(calls, ['submit_message'], 'no delivery, no update_ack');
+});
+
+test('created_at more than 5 minutes from now, either way: 400', async () => {
+  for (const minutes of [-6, 6]) {
+    await refused(await signed('hi', { created_at: Date.now() + minutes * 60_000 }), 'CLOCK_SKEW');
+  }
+});
+
+test('created_at or ttl_seconds that is not a whole number: 400', async () => {
+  const envelope = await signed();
+  for (const created_at of [envelope.created_at + 0.5, String(envelope.created_at)]) {
+    await refused({ ...envelope, created_at }, 'INVALID_TIMESTAMP');
+  }
+  await refused({ ...envelope, ttl_seconds: '300' }, 'INVALID_TTL');
+});
+
+test('a backdated message is recorded at server time and expires by its own', async () => {
+  const before = Date.now();
+  const envelope = await signed('hi', { created_at: before - 4 * 60_000 });
+  assert.equal((await post('/v1/send', envelope)).status, 202);
+  const args = submitted.get(envelope.message_id)!;
+  const [acceptedAt, expiresAt] = args.slice(8, 10) as number[];
+  assert.ok(acceptedAt >= before && acceptedAt <= Date.now());
+  assert.equal(expiresAt, envelope.created_at + envelope.ttl_seconds * 1000);
 });
 
 test('missing signature: 400', async () => {

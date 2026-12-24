@@ -566,7 +566,7 @@ The message content. A UTF-8 string for text types, a JSON value for structured 
 Optional. The `message_id` of the message this envelope responds to. Used to thread a `result.*` back to its originating `collect.*` or `authorize.*`. Routers record the link; see Section 9.3.
 
 #### created_at
-Unix timestamp in **milliseconds**. Example: `1788390000000`. Used for TTL calculation and ordering. Integer milliseconds rather than ISO 8601 so that every hop — router, SpacetimeDB, ack record — compares the same value without parsing or timezone handling.
+Unix timestamp in **milliseconds**. Example: `1788390000000`. Used for TTL calculation and ordering. MUST be within 5 minutes of the time of submission (Section 11.7). Integer milliseconds rather than ISO 8601 so that every hop — router, SpacetimeDB, ack record — compares the same value without parsing or timezone handling.
 
 #### signature
 Required. Ed25519 signature over the canonical serialization of the envelope (Section 6.6), as 128 lowercase hex characters, made with the private key of the public key in `sender_did`. Routers MUST reject an envelope whose signature is missing or does not verify with `SIGNATURE_INVALID`.
@@ -826,7 +826,7 @@ Routers subscribe to this table to avoid duplicate delivery if a message is subm
 
 ### 7.5 Rate Limit Enforcement
 
-Routers enforce rate limits from the `rate_limit_remaining` field in `PermissionResult`. Local counters are maintained per (sender_did, recipient_did, rule_id) tuple. Counters are persisted to avoid reset on router restart.
+Routers enforce rate limits from the `rate_limit_remaining` field in `PermissionResult`. Local counters are maintained per (sender_did, recipient_did, rule_id) tuple. Counters are persisted to avoid reset on router restart. Messages are counted by the time the router accepted them, never by `created_at`.
 
 When a message would exceed a rate limit:
 - Return `RATE_LIMIT_EXCEEDED` immediately.
@@ -994,6 +994,8 @@ All error codes are returned as strings in the `error` field of error responses.
 | `WRONG_ROUTER` | 400 | An inbox request names another router than the one it was sent to. |
 | `REQUEST_EXPIRED` | 400 | An inbox request's `created_at` is more than 5 minutes from the router's clock. |
 | `REQUEST_REPLAYED` | 409 | An inbox request was already used. Sign a new one. |
+| `CLOCK_SKEW` | 400 | `created_at` is more than 5 minutes from the router's current time, in either direction. |
+| `DUPLICATE_MESSAGE` | 409 | The `message_id` was used before. The message is not delivered and the first one keeps its status. |
 | `ENVELOPE_TOO_LARGE` | 413 | The envelope exceeds size limits defined in Section 6.5. |
 | `VERSION_UNSUPPORTED` | 400 | The `chi` field specifies a version this router does not support. |
 | `REGISTRY_UNAVAILABLE` | 503 | The preference registry could not be queried (chain connectivity issue). Router MUST NOT route without a registry check. |
@@ -1045,7 +1047,7 @@ The SpacetimeDB ack table contains no message content — only metadata sufficie
 
 ### 11.7 Replay Attacks
 
-Each envelope has a globally unique `id`. Routers MUST cache recently processed message IDs for at least 2× the maximum TTL (14 days) and reject duplicate submissions with the same ID. The `created_at` field provides additional replay protection: envelopes with `created_at` more than 5 minutes in the future MUST be rejected.
+Each envelope has a globally unique `id`. Routers MUST cache recently processed message IDs for at least 2× the maximum TTL (14 days) and reject duplicate submissions with the same ID with HTTP 409 `DUPLICATE_MESSAGE`; the status of the first message MUST NOT change. The `created_at` field provides additional replay protection: envelopes with `created_at` more than 5 minutes from the router's current time, in the past or in the future, MUST be rejected with HTTP 400 `CLOCK_SKEW`.
 
 ### 11.8 Priority 3 Abuse
 

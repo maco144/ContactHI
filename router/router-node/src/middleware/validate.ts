@@ -43,6 +43,7 @@ const VALID_INTENTS = /^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/; // e.g. "inform.ship
 const MAX_TTL_SECONDS = 7 * 24 * 60 * 60; // 7 days
 /** For recipient_did; a sender_did has one fixed length. Real DIDs stay below 100. */
 export const MAX_DID_LENGTH = 256;
+const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000;
 
 export function validateEnvelope(
   req: Request,
@@ -130,7 +131,7 @@ export function validateEnvelope(
   }
 
   // TTL
-  const ttl = Number(body.ttl_seconds);
+  const ttl = body.ttl_seconds as number;
   if (!Number.isInteger(ttl) || ttl <= 0 || ttl > MAX_TTL_SECONDS) {
     res.status(400).json({
       error: 'INVALID_TTL',
@@ -140,11 +141,11 @@ export function validateEnvelope(
   }
 
   // created_at
-  const createdAt = Number(body.created_at);
-  if (!Number.isFinite(createdAt) || createdAt <= 0) {
+  const createdAt = body.created_at as number;
+  if (!Number.isInteger(createdAt) || createdAt <= 0) {
     res.status(400).json({
       error: 'INVALID_TIMESTAMP',
-      message: `created_at must be a Unix timestamp in milliseconds.`,
+      message: `created_at must be a Unix timestamp in whole milliseconds.`,
     });
     return;
   }
@@ -160,11 +161,13 @@ export function validateEnvelope(
     return;
   }
 
-  // Clock skew: reject messages created more than 5 minutes in the future
-  if (createdAt > nowMs + 5 * 60 * 1000) {
+  // Clock skew: created_at must be close to now, in both directions
+  if (Math.abs(createdAt - nowMs) > MAX_CLOCK_SKEW_MS) {
     res.status(400).json({
       error: 'CLOCK_SKEW',
-      message: `created_at is too far in the future. Check your system clock.`,
+      message:
+        'created_at must be within 5 minutes of the current time. ' +
+        'Check your system clock, and sign a message just before sending it.',
     });
     return;
   }

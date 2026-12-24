@@ -86,7 +86,7 @@ CosmWasm smart contract handling on-chain preference registration.
 ### router/router-node/src/routes/send.ts
 `POST /v1/send` — Primary message submission endpoint.
 - Validates CHI envelope and sender signature → queries preference registry → checks Nullcone threat feed → delivers via channel → writes ack to SpacetimeDB
-- Returns 202 (delivered/pending/failed), 400 (invalid envelope or signature), 403 (blocked), 429 (rate limited), 503 (no decision from the registry)
+- Returns 202 (delivered/pending/failed), 400 (invalid envelope or signature), 403 (blocked), 409 (repeated message_id), 429 (rate limited), 503 (no decision from the registry)
 
 ### router/router-node/src/services/registry.ts
 Queries CosmWasm preference registry to check if sender is allowed to contact recipient.

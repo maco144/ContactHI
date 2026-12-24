@@ -80,12 +80,12 @@ env PORT="$CHI_PORT" NODE_ENDPOINT_URL="$CHI" CHI_ALLOW_NO_REGISTRY=true REGISTR
 wait_for "$CHI/v1/health"
 new_key "$TMP/sender.pem"
 SENDER=$(key_did "$TMP/sender.pem")
-send() { # message_id, jq filter applied after signing, recipient → HTTP code
+send() { # message_id, jq filter applied after signing, recipient, age in ms → HTTP code
   local envelope
-  envelope=$(jq -nc --arg id "$1" --arg did "$SENDER" --arg to "${3:-did:chi:b}" --argjson now "$(date +%s%3N)" '{version: "1.0",
+  envelope=$(jq -nc --arg id "$1" --arg did "$SENDER" --arg to "${3:-did:chi:b}" --argjson now "$(($(date +%s%3N) - ${4:-0}))" '{version: "1.0",
     message_id: $id, sender_did: $did, sender_type: "AA", recipient_did: $to, intent: "inform.test",
     payload: "hi", payload_type: "text/plain", created_at: $now, ttl_seconds: 300}')
-  curl -s -o /dev/null -w '%{http_code}' -X POST "$CHI/v1/send" -H 'content-type: application/json' \
+  curl -s -o "$TMP/sent" -w '%{http_code}' -X POST "$CHI/v1/send" -H 'content-type: application/json' \
     -d "$(sign_envelope "$TMP/sender.pem" "$envelope" | jq -c "${2:-.}")"
 }
 check "send, no signature" 400 "$(send t0 'del(.signature)')"
@@ -142,6 +142,17 @@ for i in 1 2 3 4 5; do printf '["big%s","did:chi:%064d","did:a","AA","inform.x",
   curl -s -o /dev/null -X POST "$DB/call/write_agent_inbox" -H "authorization: Bearer $ROUTER" -H 'content-type: application/json' -d @"$TMP/big"; done
 post "$ROUTER" call/list_inbox "$(printf '["did:chi:%064d",false,""]' 1)" >/dev/null
 check "a large page is cut"    "4 true" "$(jq -r '.[1][1] | "\(.[0] | length) \(.[1])"' "$TMP/out")"
+
+echo "== repeated and backdated messages"
+ack() { curl -s "$CHI/v1/status/$1"; }
+count_since() { post "$ROUTER" call/count_messages_since "[\"$SENDER\",\"did:chi:b\",$1]" >/dev/null; jq -c . "$TMP/out"; }
+FIRST=$(ack t1) SINCE=$(date +%s%3N)
+check "repeated ID refused" "409 DUPLICATE_MESSAGE" "$(send t1) $(jq -r .error "$TMP/sent")"
+check "first status unchanged" "$FIRST" "$(ack t1)"
+check "ten at once, one accepted" "1 202 9 409" "$(for _ in $(seq 10); do echo "$(send t3)" & done | sort | uniq -c | xargs)"
+check "backdated, accepted" 202 "$(send t4 . did:chi:b 240000)"
+check "both counted by arrival" "[0,2]" "$(count_since "$SINCE")"
+check "expired is an error" 530 "$(post "$ROUTER" call/submit_message '["t5","did:a","AA","did:b","inform.x",1,1,"text/plain",1,2,"n",""]')"
 
 echo "== table access"
 for t in messages message_threads agent_inbox used_requests preference_cache authorized_routers; do
