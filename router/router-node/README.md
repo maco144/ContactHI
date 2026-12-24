@@ -41,7 +41,7 @@ The server starts on port 3001 by default. `npm test` runs the SDK in `../../sdk
 |---|---|---|
 | `PORT` | `3001` | HTTP port to listen on |
 | `NODE_ID` | `contacthi-node-local` | Unique name for this node in the federation |
-| `NODE_ENDPOINT_URL` | `http://localhost:3001` | Public URL of this node (reported to federation) |
+| `NODE_ENDPOINT_URL` | `http://localhost:3001` | Public URL of this node (reported to federation, and named in signed inbox requests) |
 | `TRUSTED_PROXIES` | `loopback` | Reverse proxies whose `X-Forwarded-For` sets the client address for the 200/min limit: comma-separated addresses or CIDR ranges. Set it when the proxy does not connect over loopback, for example through a Docker bridge; otherwise all its clients share one limit. The proxy must overwrite or append to the header |
 | `COSMOS_RPC` | `https://rpc.cosmos.directory/cosmoshub` | CosmWasm RPC endpoint |
 | `REGISTRY_CONTRACT` | _(required)_ | Bech32 address of the preference registry contract |
@@ -229,6 +229,71 @@ Status values: `pending` | `delivered` | `read` | `responded` | `expired` | `fai
 
 ---
 
+### POST /v1/inbox/list and POST /v1/inbox/read
+
+A recipient reads its own agent inbox. This works for a recipient whose DID is `did:chi:` + its Ed25519 public key (spec §4.2): the request is signed with that key, in the same way as an envelope. An account-address DID (`did:chi:cosmos1…`) holds no Ed25519 key, so its inbox cannot be read here.
+
+With a registry configured, `/v1/send` accepts only account-address recipients, so until those can prove ownership too, the inbox is useful only on a node without a registry.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `action` | string | yes | `"inbox.list"` or `"inbox.read"`, matching the route |
+| `router` | string | yes | This router's URL (its `NODE_ENDPOINT_URL`), so that no other router can use the request |
+| `recipient_did` | string | yes | The owner of the inbox |
+| `created_at` | integer | yes | Unix timestamp in milliseconds, at most 5 minutes from the router's clock |
+| `signature` | string | yes | Ed25519 signature over all other fields (spec §6.6) |
+| `unread_only` | boolean | list only, no | Leave out messages marked read. Default `false` |
+| `after` | string | list only, no | The last `message_id` of the previous page |
+| `message_id` | string | read only, yes | The message to mark read |
+
+Each request works once. Two requests with exactly the same fields have the same signature, so the second one is refused.
+
+`after` is for reading several pages in one go. Messages are ordered by the sender's `created_at`, so a new message can sort before one you already have: to look for new mail, list with `unread_only` from the start.
+
+From a checkout of this repo, with a new key (the inbox is empty):
+
+```bash
+source scripts/sign.sh   # needs openssl 3 and jq
+key=$(mktemp); new_key "$key"
+curl -s https://chi.delivery/v1/inbox/list -H 'content-type: application/json' -d "$(sign_envelope "$key" \
+  "$(jq -nc --arg did "$(key_did "$key")" --argjson now "$(date +%s%3N)" \
+    '{action: "inbox.list", router: "https://chi.delivery", recipient_did: $did, created_at: $now}')")"
+# {"messages":[],"has_more":false}
+```
+
+`list` answers with the oldest messages first, up to 50 (fewer when they are large):
+```json
+{
+  "messages": [
+    {
+      "message_id": "3f2d9f9a-d69a-4794-8e2e-9da179a915a9",
+      "sender_did": "did:chi:<Ed25519 public key, 64 hex characters>",
+      "sender_type": "AA",
+      "intent": "inform.shipping_update",
+      "payload_type": "text/plain",
+      "payload_json": "\"Your order has shipped.\"",
+      "created_at": 1741651200000,
+      "read": false
+    }
+  ],
+  "has_more": false
+}
+```
+
+`payload_json` is the envelope's `payload` as JSON text; decode it per message. `read` answers `{"message_id": "…", "read": true}`. The sender is not told: `/v1/status` does not change.
+
+| Status | `error` | When |
+|---|---|---|
+| 400 | `INVALID_ACTION`, `INVALID_DID`, `INVALID_TIMESTAMP`, `INVALID_FIELD` | A field is missing or malformed |
+| 400 | `WRONG_ROUTER` | `router` is not this router's URL |
+| 400 | `SIGNATURE_INVALID` | Not signed, or not by the key in `recipient_did` |
+| 400 | `REQUEST_EXPIRED` | `created_at` is more than 5 minutes off |
+| 404 | `MESSAGE_NOT_FOUND` | This inbox has no such message (`message_id` or `after`) |
+| 409 | `REQUEST_REPLAYED` | The request was already used |
+| 503 | `SPACETIMEDB_UNAVAILABLE` | The database did not answer, or runs a module without these procedures. Sign a new request to retry |
+
+---
+
 ### GET /v1/health
 
 Node health check and capability advertisement. Used by the router federation for node discovery and load balancing.
@@ -306,4 +371,4 @@ Senders can contact any router node — the node that accepts a message records 
 
 4. Set `SPACETIMEDB_URL`, `SPACETIMEDB_DB` and `SPACETIMEDB_TOKEN`, then start the router. It calls `register_node` on startup and begins submitting messages.
 
-The module accepts calls only from identities in `authorized_routers`. The `acks` and `router_nodes` tables are public, so any client can subscribe to delivery status or discover peers over WebSocket. `messages`, `message_threads`, `agent_inbox` and `preference_cache` are private and readable only by the database owner.
+The module accepts calls only from identities in `authorized_routers`. The `acks` and `router_nodes` tables are public, so any client can subscribe to delivery status or discover peers over WebSocket. `messages`, `message_threads`, `agent_inbox`, `used_requests` and `preference_cache` are private and readable only by the database owner.
