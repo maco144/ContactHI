@@ -3,11 +3,22 @@ import { validateEnvelope, ChiEnvelope } from '../middleware/validate';
 import { verifySender } from '../middleware/verifySender';
 import { checkPermission, getPreferences } from '../services/registry';
 import { checkSender } from '../services/nullcone';
-import { submitMessage, updateAck } from '../services/spacetime';
+import { getAck, submitMessage, updateAck } from '../services/spacetime';
 import { deliver, Channel } from '../services/delivery';
 import { enforceRateLimit } from '../services/rateLimit';
 
 export const sendRouter = Router();
+
+function refuseDuplicate(res: Response, message_id: string) {
+  console.log(`[send] DUPLICATE message_id=${message_id}`);
+  return res.status(409).json({
+    error: 'DUPLICATE_MESSAGE',
+    message:
+      'This message_id was already used, so this message was not delivered. ' +
+      'GET /v1/status/:message_id has the status of the first one; a new message needs a new message_id.',
+    message_id,
+  });
+}
 
 sendRouter.post('/', validateEnvelope, verifySender, async (req: Request, res: Response) => {
   const envelope = req.body as ChiEnvelope;
@@ -69,6 +80,8 @@ sendRouter.post('/', validateEnvelope, verifySender, async (req: Request, res: R
   // ------------------------------------------------------------------
   const rate = await enforceRateLimit(permissionResult, sender_did, recipient_did);
   if (!rate.allowed) {
+    // The message that used up the limit may be this one, sent again.
+    if (await getAck(message_id).catch(() => null)) return refuseDuplicate(res, message_id);
     console.log(
       `[send] RATE_LIMITED message_id=${message_id} sender=${sender_did} limit=${rate.limit}`
     );
@@ -113,25 +126,16 @@ sendRouter.post('/', validateEnvelope, verifySender, async (req: Request, res: R
     isNew = await submitMessage(envelope);
   } catch (err) {
     console.error('[send] SpacetimeDB submitMessage failed:', err);
-    // Return 202 anyway — message is not lost, just not acked yet.
-    // In production you'd want a durable queue here.
+    // It may have been recorded all the same (a timeout), and then its
+    // message_id is used up. Nothing was delivered, so a new one is safe.
     return res.status(503).json({
       error: 'SPACETIMEDB_UNAVAILABLE',
-      message: 'Message accepted but could not be recorded. Please retry.',
+      message: 'Message could not be recorded and was not delivered. Please retry with a new message_id.',
       message_id,
     });
   }
 
-  if (!isNew) {
-    console.log(`[send] DUPLICATE message_id=${message_id}`);
-    return res.status(409).json({
-      error: 'DUPLICATE_MESSAGE',
-      message:
-        'This message_id was already used, so the message was not delivered again. ' +
-        'GET /v1/status/:message_id has the status of the first one; a new message needs a new message_id.',
-      message_id,
-    });
-  }
+  if (!isNew) return refuseDuplicate(res, message_id);
 
   // ------------------------------------------------------------------
   // Step 9: Route to delivery channels
@@ -179,7 +183,7 @@ sendRouter.post('/', validateEnvelope, verifySender, async (req: Request, res: R
     return res.status(202).json({
       message_id,
       status: 'pending',
-      note: 'Message recorded; delivery will be retried',
+      note: 'Message recorded, but delivery failed. To try again, send it with a new message_id.',
       delivery_error: deliveryResult.error,
     });
   }

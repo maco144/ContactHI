@@ -335,7 +335,7 @@ Exit 1 on any FAIL. `created_at` is Unix **milliseconds** — an ISO string is a
 - `scripts/test-spacetime.sh` runs the module and the router against a throwaway local
   engine: caller checks on every reducer, table access, send → status. Run it when you
   change either side; a new reducer must be added to its `CALLS` list or it fails
-- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 25 tests):
+- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 27 tests):
   `consent.test.ts` runs a real router process against a fake chain RPC and a fake SpacetimeDB;
   `send.test.ts` checks sender signatures on `/v1/send` with envelopes from the SDK
 - All SDK tests mock CosmWasm and SpacetimeDB HTTP calls (no live chain required)

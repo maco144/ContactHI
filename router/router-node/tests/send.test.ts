@@ -134,6 +134,14 @@ test('created_at more than 5 minutes from now, either way: 400', async () => {
   }
 });
 
+test('created_at or ttl_seconds that is not a whole number: 400', async () => {
+  const envelope = await signed();
+  for (const created_at of [envelope.created_at + 0.5, String(envelope.created_at)]) {
+    await refused({ ...envelope, created_at }, 'INVALID_TIMESTAMP');
+  }
+  await refused({ ...envelope, ttl_seconds: '300' }, 'INVALID_TTL');
+});
+
 test('a backdated message is recorded at server time and expires by its own', async () => {
   const before = Date.now();
   const envelope = await signed('hi', { created_at: before - 4 * 60_000 });

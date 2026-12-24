@@ -128,7 +128,7 @@ export function validateEnvelope(
   }
 
   // TTL
-  const ttl = Number(body.ttl_seconds);
+  const ttl = body.ttl_seconds as number;
   if (!Number.isInteger(ttl) || ttl <= 0 || ttl > MAX_TTL_SECONDS) {
     res.status(400).json({
       error: 'INVALID_TTL',
@@ -138,11 +138,11 @@ export function validateEnvelope(
   }
 
   // created_at
-  const createdAt = Number(body.created_at);
-  if (!Number.isFinite(createdAt) || createdAt <= 0) {
+  const createdAt = body.created_at as number;
+  if (!Number.isInteger(createdAt) || createdAt <= 0) {
     res.status(400).json({
       error: 'INVALID_TIMESTAMP',
-      message: `created_at must be a Unix timestamp in milliseconds.`,
+      message: `created_at must be a Unix timestamp in whole milliseconds.`,
     });
     return;
   }

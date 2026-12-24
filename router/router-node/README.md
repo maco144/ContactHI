@@ -117,7 +117,7 @@ Submit a CHI/1.0 message envelope for delivery.
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `version` | `"1.0"` | yes | Protocol version. Must be `"1.0"`. |
-| `message_id` | string | yes | Globally unique message ID (UUID or ULID recommended). Can be used once. |
+| `message_id` | string | yes | Globally unique message ID (UUID v4 recommended). Works once, whoever used it first, so make it impossible to guess. |
 | `sender_did` | string | yes | `did:chi:` + the sender's Ed25519 public key as 64 lowercase hex characters (spec §4.2) |
 | `sender_type` | string | yes | Entity Identity code: `CA`, `LM`, `GN`, `AA`, `RB`, `DR`, `VH`, `US`, `CP`, `HS` (spec §4.3) |
 | `recipient_did` | string | yes | DID of the recipient |
@@ -140,12 +140,12 @@ Submit a CHI/1.0 message envelope for delivery.
 }
 ```
 
-`202 Accepted` — Message accepted but delivery pending (retry via status endpoint):
+`202 Accepted` — Message recorded, but delivery failed. To try again, send it with a new `message_id`:
 ```json
 {
   "message_id": "3f2d9f9a-d69a-4794-8e2e-9da179a915a9",
   "status": "pending",
-  "note": "Message recorded; delivery will be retried",
+  "note": "Message recorded, but delivery failed. To try again, send it with a new message_id.",
   "delivery_error": "NO_FCM_TOKEN"
 }
 ```
@@ -179,7 +179,7 @@ Submit a CHI/1.0 message envelope for delivery.
 ```json
 {
   "error": "DUPLICATE_MESSAGE",
-  "message": "This message_id was already used, so the message was not delivered again. …",
+  "message": "This message_id was already used, so this message was not delivered. …",
   "message_id": "msg_01HZ4K8MNPQ2R3T7UVWXY"
 }
 ```

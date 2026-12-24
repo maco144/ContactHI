@@ -61,10 +61,12 @@ const rpc = http.createServer(async (req, res) => {
 // --- fake SpacetimeDB: records every function the router calls ---------------
 
 let dbCalls: string[] = [];
+let dbAnswers: Record<string, unknown> = {}; // function name, or `sql` → JSON answer
 const db = http.createServer(async (req, res) => {
   await readBody(req);
-  dbCalls.push(path.basename(req.url ?? ''));
-  res.end();
+  const name = path.basename(req.url ?? '');
+  dbCalls.push(name);
+  res.end(name in dbAnswers ? JSON.stringify(dbAnswers[name]) : '');
 });
 
 // --- helpers ----------------------------------------------------------------
@@ -207,6 +209,19 @@ test('registry grants: delivered, and health reports enforcement', async () => {
   assert.deepEqual([send.status, send.body.status], [202, 'delivered']);
   assert.deepEqual(stored, ['submit_message', 'write_agent_inbox', 'update_ack']);
   assert.equal(await enforcement(url), 'on-chain');
+});
+
+test('limit used up: 429, or 409 when it is the same message again', async () => {
+  chain = { answer: { ...GRANT.answer, rate_limit: { count: 1, period_seconds: 86_400 } } };
+  const acks = (rows: unknown[][]) => [{ schema: { elements: [{ name: { some: 'message_id' } }] }, rows }];
+  dbAnswers = { count_messages_since: [0, 1], sql: acks([]) };
+  const fresh = await ask(url, did(16));
+  assert.deepEqual([fresh.send.status, fresh.send.body.error], [429, 'RATE_LIMIT_EXCEEDED']);
+  dbAnswers.sql = acks([['m']]);
+  const again = await ask(url, did(16));
+  assert.deepEqual([again.send.status, again.send.body.error], [409, 'DUPLICATE_MESSAGE']);
+  assert.deepEqual(again.stored, ['count_messages_since', 'sql'], 'nothing written');
+  dbAnswers = {};
 });
 
 test('registry denies: 403, nothing stored', async () => {
