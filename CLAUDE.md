@@ -312,7 +312,7 @@ Exit 1 on any FAIL. `created_at` is Unix **milliseconds** — an ISO string is a
 
 ## Testing Philosophy
 
-- SDK tests live in `sdk/tests/` and use Jest + ts-jest (106 tests)
+- SDK tests live in `sdk/tests/` and use Jest + ts-jest (108 tests)
 - Contract tests live in `contracts/src/tests.rs`, run with `cargo test` (31 tests)
 - ⚠️ **`cargo test` on zero tests prints `test result: ok`.** The contract had no
   tests at all until 2026-09-02 and reported success the whole time. Check the
@@ -324,6 +324,6 @@ Exit 1 on any FAIL. `created_at` is Unix **milliseconds** — an ISO string is a
 - `scripts/test-spacetime.sh` runs the module and the router against a throwaway local
   engine: caller checks on every reducer, table access, send → status. Run it when you
   change either side; a new reducer must be added to its `CALLS` list or it fails
-- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 8 tests). They cover
+- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 10 tests). They cover
   sender signatures on `/v1/send`; the rest of the router has no unit tests yet
 - All SDK tests mock CosmWasm and SpacetimeDB HTTP calls (no live chain required)

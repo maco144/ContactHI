@@ -200,11 +200,11 @@ start without it.
 | File | Tests | Coverage |
 |------|------|---------|
 | `contracts/src/tests.rs` | 31 | Rule priority, default policy, blocklist, owner-only writes (`cargo test`) |
-| `sdk/tests/envelope.test.ts` | 51 | didFromPrivateKey, createEnvelope, signEnvelope, verifyEnvelope, validateEnvelope |
-| `sdk/tests/client.test.ts` | 30 | ChiClient — send, checkPermission, waitForAck |
+| `sdk/tests/envelope.test.ts` | 52 | didFromPrivateKey, createEnvelope, signEnvelope, verifyEnvelope, validateEnvelope |
+| `sdk/tests/client.test.ts` | 31 | ChiClient — send, checkPermission, waitForAck |
 | `sdk/tests/preferences.test.ts` | 25 | PreferencesManager — register, get, block/unblock |
 | `sdk/tests/setup.ts` | — | Jest global setup |
-| `router/router-node/tests/send.test.ts` | 8 | Sender signature on `/v1/send`, with envelopes from the SDK (`npm test`) |
+| `router/router-node/tests/send.test.ts` | 10 | Sender signature on `/v1/send`, with envelopes from the SDK (`npm test`) |
 
 Beyond the send route the router node has no unit tests; `scripts/test-spacetime.sh` runs it
 against a local engine.

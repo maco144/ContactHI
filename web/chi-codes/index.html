@@ -158,13 +158,12 @@
 console.<span class="key">log</span>(result.status);</code></pre>
 
   <h3>Check preferences before sending (manual)</h3>
-  <pre><code><span class="kw">const</span> pref = <span class="kw">await</span> client.<span class="key">checkPreferences</span>({
-  recipientDid: <span class="str">'did:chi:recipient-did'</span>,
+  <pre><code><span class="kw">const</span> perm = <span class="kw">await</span> client.<span class="key">checkPermission</span>({
+  recipient: <span class="str">'did:chi:recipient-did'</span>,
   intent: <span class="str">'inform.shipping_update'</span>,
-  senderType: <span class="str">'AUTONOMOUS_AGENT'</span>,
 });
 
-<span class="kw">if</span> (pref.permitted) {
+<span class="kw">if</span> (perm.allowed) {
   <span class="cm">// safe to send</span>
 }</code></pre>
 </div>

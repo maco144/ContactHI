@@ -64,10 +64,12 @@ export function validateEnvelope(
     'intent', 'payload_type', 'payload',
   ];
   for (const field of required) {
-    if (body[field] === undefined || body[field] === null || body[field] === '') {
+    const value = body[field];
+    const wrongType = field !== 'payload' && typeof value !== 'string';
+    if (value === undefined || value === null || value === '' || wrongType) {
       res.status(400).json({
         error: 'MISSING_FIELD',
-        message: `Required field "${field}" is missing or empty.`,
+        message: `Required field "${field}" is missing, empty or not a string.`,
       });
       return;
     }

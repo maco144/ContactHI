@@ -313,6 +313,11 @@ describe('validateEnvelope', () => {
     expect(validateEnvelope(env)).toBe(true)
   })
 
+  it('returns false when sender_did is not a public key', () => {
+    const env = createEnvelope({ ...makeBaseParams(), sender_did: RECIPIENT_DID })
+    expect(validateEnvelope(env)).toBe(false)
+  })
+
   it('returns true for a signed envelope', async () => {
     const env = createEnvelope(makeBaseParams())
     const signed = await signEnvelope(env, TEST_PRIVATE_KEY)

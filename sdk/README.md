@@ -226,13 +226,13 @@ await client.preferences.removeRule(1)
 
 ```typescript
 // Block by DID
-await client.preferences.blockSender('did:chi:cosmos1spammer...')
+await client.preferences.blockSender('did:chi:<spammer public key>')
 
 // Block by domain
 await client.preferences.blockSender('marketing.example.com')
 
 // Unblock
-await client.preferences.unblockSender('did:chi:cosmos1spammer...')
+await client.preferences.unblockSender('did:chi:<spammer public key>')
 ```
 
 ### Query preferences for any DID

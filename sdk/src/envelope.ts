@@ -257,7 +257,7 @@ export async function verifyEnvelope(
 
   try {
     messageBytes = new TextEncoder().encode(canonicalJSON(envelope))
-    return await ed.verifyAsync(sigBytes, messageBytes, pubKeyBytes)
+    return await ed.verifyAsync(sigBytes, messageBytes, pubKeyBytes, { zip215: false })
   } catch {
     return false
   }
@@ -283,7 +283,7 @@ const MAX_TTL_SECONDS = 604_800 // 7 days
  * Type guard: validate that an unknown value is a structurally valid ChiEnvelope.
  *
  * This checks all required fields are present with correct types and values.
- * It does NOT verify the cryptographic signature.
+ * It does NOT verify the signature, and an envelope that is not signed yet passes.
  */
 export function validateEnvelope(envelope: unknown): envelope is ChiEnvelope {
   if (typeof envelope !== 'object' || envelope === null) return false
@@ -297,7 +297,7 @@ export function validateEnvelope(envelope: unknown): envelope is ChiEnvelope {
   if (typeof msg['message_id'] !== 'string' || !msg['message_id']) return false
   if (typeof msg['sender_did'] !== 'string' || !msg['sender_did']) return false
   if (typeof msg['recipient_did'] !== 'string' || !msg['recipient_did']) return false
-  if (!(msg['sender_did'] as string).startsWith('did:')) return false
+  if (!SENDER_DID_PATTERN.test(msg['sender_did'] as string)) return false
   if (!(msg['recipient_did'] as string).startsWith('did:')) return false
 
   // Sender entity type

@@ -236,6 +236,8 @@ did:chi:e734ea6c2b6257de72355e472aa05a4c487e6b463c029ed306df2f01b5636b58
 
 The DID contains the key, so a router can verify a signature without a lookup. The entity type code is not part of the DID; it travels in the `sender_type` envelope field.
 
+The key MUST NOT be a low-order point: no private key belongs to one, so routers refuse any signature by it.
+
 A new key is a new identity. There is no key rotation: a recipient's rules, blocklist entries and rate-limit counts for the old DID do not carry over to the new one.
 
 ### 4.3 Entity Identity Type Codes

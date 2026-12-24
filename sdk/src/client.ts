@@ -259,6 +259,9 @@ export class ChiClient {
       }
       throw new ChiError('PERMISSION_DENIED', body)
     }
+    if (status === 429) {
+      throw new ChiError('RATE_LIMIT_EXCEEDED', body)
+    }
     if (status === 404) {
       throw new ChiError('RECIPIENT_NOT_FOUND', `Recipient not found: ${body}`)
     }

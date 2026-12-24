@@ -8,7 +8,9 @@ import assert from 'node:assert/strict';
 import { createServer, Server } from 'node:http';
 import { AddressInfo } from 'node:net';
 import express from 'express';
-import { ChiClient, createEnvelope, didFromPrivateKey, signEnvelope } from '../../../sdk/src';
+import {
+  ChiClient, createEnvelope, didFromPrivateKey, signEnvelope, verifyEnvelope,
+} from '../../../sdk/src';
 
 const KEY = 'a'.repeat(64); // test keys, used nowhere else
 const OTHER_KEY = 'b'.repeat(64);
@@ -141,10 +143,38 @@ test('payload nested too deeply to serialize: 400', async () => {
   await refused(JSON.stringify(await signed('DEEP')).replace('"DEEP"', deep));
 });
 
+test('low-order public key, in any encoding: 400', async () => {
+  const keys = [
+    '00'.repeat(32), `01${'00'.repeat(31)}`,
+    '26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05',
+    'c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a',
+    `ec${'ff'.repeat(30)}7f`, `ed${'ff'.repeat(30)}7f`, `ee${'ff'.repeat(30)}7f`,
+  ];
+  const signature = `01${'00'.repeat(63)}`;
+  const envelope = await signed();
+  for (const key of keys) {
+    const signBitSet = key.slice(0, 62) + (parseInt(key.slice(62), 16) | 0x80).toString(16);
+    for (const k of [key, signBitSet]) {
+      // The outcome depends on the message for some keys, so try several.
+      for (let i = 0; i < 16; i++) {
+        const attempt = { ...envelope, sender_did: `did:chi:${k}`, message_id: `m${i}`, signature };
+        await refused(attempt);
+        assert.equal(await verifyEnvelope(attempt), false);
+      }
+    }
+  }
+});
+
+test('required field that is not a string: 400', async () => {
+  const envelope = await signed();
+  await refused({ ...envelope, recipient_did: 5 }, 'MISSING_FIELD');
+  await refused({ ...envelope, intent: ['inform.x'] }, 'MISSING_FIELD');
+});
+
 test('sender_did that is not a public key: 400 on send and check-permission', async () => {
   const envelope = await signed();
   const did = envelope.sender_did;
-  for (const sender_did of ['did:chi:cosmos1sender', did.toUpperCase(), `${did}#AA`, `${did}\n`, 1]) {
+  for (const sender_did of ['did:chi:cosmos1sender', did.toUpperCase(), `${did}#AA`, `${did}\n`]) {
     await refused({ ...envelope, sender_did }, 'INVALID_DID');
     const res = await post('/v1/check-permission', { ...envelope, sender_did });
     assert.deepEqual([res.status, res.body.error], [400, 'INVALID_DID']);

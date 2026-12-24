@@ -257,6 +257,13 @@ describe('ChiClient.send()', () => {
     expect(err!.code).toBe('RECIPIENT_NOT_FOUND')
   })
 
+  it('throws ChiError RATE_LIMIT_EXCEEDED on 429', async () => {
+    mockFetch.mockResolvedValue(jsonResponse({ error: 'RATE_LIMIT_EXCEEDED' }, 429))
+    await expect(
+      makeClient().send({ to: RECIPIENT_DID, intent: 'inform.notice', content: 'test' })
+    ).rejects.toMatchObject({ code: 'RATE_LIMIT_EXCEEDED' })
+  })
+
   it('throws RouterError on 500', async () => {
     mockFetch.mockResolvedValue({ ok: false, status: 500, text: async () => 'server error' })
     const client = makeClient()

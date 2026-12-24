@@ -58,6 +58,9 @@ envelope=$(sign_envelope "$key" "$(jq -nc --arg id "$msg_id" --arg did "$(key_di
   intent: "inform.diagnostic",
   payload: "scripts/diagnose.sh smoke test", payload_type: "text/plain",
   created_at: $now, ttl_seconds: 300 }')")
+if ! jq -e '.signature | length == 128' <<<"$envelope" >/dev/null 2>&1; then
+  echo "cannot sign the test message: needs openssl 3 with ed25519" >&2; exit 2
+fi
 
 send=$(curl -s -m 15 -w '\n%{http_code}' -X POST "$CHI_URL/v1/send" \
   -H 'content-type: application/json' -d "$envelope")
