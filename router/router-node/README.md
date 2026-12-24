@@ -7,7 +7,7 @@ The reference implementation of a CHI/1.0 router node. A router node is the infr
 ```
 Sender → [POST /v1/send] → Router Node
                               │
-                              ├── 1. Validate envelope (structure, TTL, version)
+                              ├── 1. Validate envelope (structure, TTL, version, sender signature)
                               ├── 2. Check CosmWasm preference registry
                               │       "Is this sender allowed to contact this recipient?"
                               ├── 3. Check Nullcone threat feed
@@ -33,7 +33,7 @@ npm install
 npm run dev
 ```
 
-The server starts on port 3001 by default.
+The server starts on port 3001 by default. `npm test` runs the SDK in `../../sdk` against the send route.
 
 ### Environment variables
 
@@ -99,7 +99,7 @@ Submit a CHI/1.0 message envelope for delivery.
 {
   "version": "1.0",
   "message_id": "3f2d9f9a-d69a-4794-8e2e-9da179a915a9",
-  "sender_did": "did:chi:cosmoshub-4:cosmos1sendersaddress",
+  "sender_did": "did:chi:<Ed25519 public key, 64 hex characters>",
   "sender_type": "US",
   "recipient_did": "did:chi:cosmoshub-4:cosmos1recipientaddress",
   "intent": "inform.check_in",
@@ -107,7 +107,8 @@ Submit a CHI/1.0 message envelope for delivery.
   "ttl_seconds": 3600,
   "payload_type": "text/plain",
   "payload": "Hey, wanted to check in about the proposal.",
-  "created_at": 1741651200000
+  "created_at": 1741651200000,
+  "signature": "<Ed25519 signature, 128 hex characters>"
 }
 ```
 
@@ -117,7 +118,7 @@ Submit a CHI/1.0 message envelope for delivery.
 |---|---|---|---|
 | `version` | `"1.0"` | yes | Protocol version. Must be `"1.0"`. |
 | `message_id` | string | yes | Globally unique message ID (UUID or ULID recommended) |
-| `sender_did` | string | yes | DID of the sender (must start with `did:`) |
+| `sender_did` | string | yes | `did:chi:` + the sender's Ed25519 public key as 64 lowercase hex characters (spec §4.2) |
 | `sender_type` | string | yes | Entity Identity code: `CA`, `LM`, `GN`, `AA`, `RB`, `DR`, `VH`, `US`, `CP`, `HS` (spec §4.3) |
 | `recipient_did` | string | yes | DID of the recipient |
 | `intent` | string | yes | `class.action`, where class ∈ `inform`, `collect`, `authorize`, `escalate`, `result` (e.g. `inform.shipping_update`) |
@@ -126,7 +127,7 @@ Submit a CHI/1.0 message envelope for delivery.
 | `payload_type` | string | yes | MIME-style descriptor: `text/plain`, `application/json`, etc. |
 | `payload` | any | yes | The message content. Shape is defined by `payload_type`. |
 | `created_at` | integer | yes | Unix timestamp in milliseconds when the message was created. |
-| `signature` | string | no | Base64-encoded sender signature. Optional in CHI/1.0; required in 1.1. |
+| `signature` | string | yes | Ed25519 signature over the canonical envelope, 128 lowercase hex characters (spec §6.6). The SDK's `signEnvelope` makes it. |
 
 **Responses:**
 
@@ -154,6 +155,14 @@ Submit a CHI/1.0 message envelope for delivery.
 {
   "error": "INVALID_INTENT",
   "message": "intent must match pattern \"namespace.action\" (e.g. \"inform.shipping_update\")."
+}
+```
+
+`400 Bad Request` — Signature missing, or not valid for this envelope and `sender_did`:
+```json
+{
+  "error": "SIGNATURE_INVALID",
+  "message": "signature must be the hex Ed25519 signature of this envelope by the key in sender_did. See protocol-spec.md §6.6."
 }
 ```
 

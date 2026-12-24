@@ -13,13 +13,15 @@ npm install @contacthi/sdk
 ```
 
 ```typescript
-import { ChiClient } from '@contacthi/sdk'
+import { ChiClient, didFromPrivateKey } from '@contacthi/sdk'
+
+const private_key = process.env.CHI_PRIVATE_KEY!  // 32-byte ed25519 key, hex
 
 const client = new ChiClient({
   router_url:    'https://router.chi.network',
-  sender_did:    'did:chi:cosmos1youragentaddress',
+  sender_did:    await didFromPrivateKey(private_key),
   sender_type:   'AA',  // Autonomous Agent
-  private_key:   process.env.CHI_PRIVATE_KEY,
+  private_key,
 })
 
 // Check permission before sending
@@ -63,9 +65,9 @@ Main SDK entry point.
 ```typescript
 const client = new ChiClient({
   router_url:        'https://router.chi.network',  // required
-  sender_did:        'did:chi:cosmos1...',           // required for sending
+  sender_did:        'did:chi:<public key>',         // required for sending
   sender_type:       'AA',                           // default: 'US'
-  private_key:       'hex...',                       // 32-byte ed25519 key
+  private_key:       'hex...',                       // 32-byte ed25519 key, required for sending
   cosmos_rpc:        'https://rpc.cosmos.network',   // for on-chain queries
   registry_address:  'cosmos1contract...',           // CosmWasm registry address
 })
@@ -74,9 +76,9 @@ const client = new ChiClient({
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `router_url` | `string` | yes | CHI router node base URL |
-| `sender_did` | `string` | for sending | Your DID (`did:chi:cosmos1...`) |
+| `sender_did` | `string` | for sending | Your DID: `await didFromPrivateKey(private_key)`. A new key is a new identity. |
 | `sender_type` | `EntityType` | no | Your entity type code (default `'US'`) |
-| `private_key` | `string` | recommended | hex ed25519 private key for signing envelopes |
+| `private_key` | `string` | for sending | hex ed25519 private key for signing envelopes |
 | `cosmos_rpc` | `string` | no | Cosmos RPC endpoint for direct on-chain reads |
 | `registry_address` | `string` | no | CosmWasm preference registry contract address |
 
@@ -101,7 +103,8 @@ const { message_id, status } = await client.send({
 **Returns**: `{ message_id: string, status: MessageStatus }`
 
 **Throws**:
-- `ConfigError` — `sender_did` not configured
+- `ConfigError` — `sender_did` or `private_key` not configured
+- `SignatureError` — `private_key` is not the key in `sender_did`
 - `CHIError('PERMISSION_DENIED')` — recipient preferences block this sender
 - `CHIError('SENDER_BLOCKLISTED')` — sender is on recipient's blocklist
 - `CHIError('RATE_LIMIT_EXCEEDED')` — rate limit exceeded
@@ -172,7 +175,7 @@ Terminal statuses: `delivered`, `read`, `responded`, `expired`, `failed`.
 
 ### `client.preferences`
 
-A `PreferencesManager` instance bound to the client's configured `sender_did`. Use this to manage your own on-chain delivery preferences.
+A `PreferencesManager` instance bound to the client's configured `sender_did`. Use this to manage your own on-chain delivery preferences; there, `sender_did` is your recipient DID (`did:chi:cosmos1...`).
 
 ---
 
@@ -223,13 +226,13 @@ await client.preferences.removeRule(1)
 
 ```typescript
 // Block by DID
-await client.preferences.blockSender('did:chi:cosmos1spammer...')
+await client.preferences.blockSender('did:chi:<spammer public key>')
 
 // Block by domain
 await client.preferences.blockSender('marketing.example.com')
 
 // Unblock
-await client.preferences.unblockSender('did:chi:cosmos1spammer...')
+await client.preferences.unblockSender('did:chi:<spammer public key>')
 ```
 
 ### Query preferences for any DID
@@ -249,11 +252,11 @@ const theirPrefs = await client.preferences.get('did:chi:cosmos1other...')
 The recommended pattern for an agent sending a message:
 
 ```typescript
-import { ChiClient } from '@contacthi/sdk'
+import { ChiClient, didFromPrivateKey } from '@contacthi/sdk'
 
 const reach = new ChiClient({
   router_url:  process.env.CHI_ROUTER_URL!,
-  sender_did:  process.env.AGENT_DID!,
+  sender_did:  await didFromPrivateKey(process.env.AGENT_PRIVATE_KEY!),
   sender_type: 'AA',
   private_key: process.env.AGENT_PRIVATE_KEY!,
   cosmos_rpc:  process.env.COSMOS_RPC_URL,
@@ -321,6 +324,7 @@ For lower-level use (e.g. building a router node, or implementing custom deliver
 ```typescript
 import {
   createEnvelope,
+  didFromPrivateKey,
   signEnvelope,
   verifyEnvelope,
   validateEnvelope,
@@ -329,7 +333,7 @@ import {
 
 // Build an envelope
 const envelope = createEnvelope({
-  sender_did:    'did:chi:cosmos1sender...',
+  sender_did:    await didFromPrivateKey(privateKeyHex),
   sender_type:   'AA',
   recipient_did: 'did:chi:cosmos1recipient...',
   intent:        'inform.shipping_update',
@@ -338,11 +342,11 @@ const envelope = createEnvelope({
   ttl:           3600,
 })
 
-// Sign it
+// Sign it (throws if the key is not the one in sender_did)
 const signed = await signEnvelope(envelope, privateKeyHex)
 
-// Verify signature (requires public key)
-const valid = await verifyEnvelope(signed, publicKeyHex)
+// Verify signature against the key in sender_did
+const valid = await verifyEnvelope(signed)
 
 // Validate structure (type guard)
 if (validateEnvelope(unknown_data)) {

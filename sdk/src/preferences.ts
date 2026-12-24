@@ -165,7 +165,7 @@ export class PreferencesManager {
   /**
    * Add a DID or domain pattern to the global blocklist.
    *
-   * @param pattern - DID (did:chi:cosmos1...) or domain (e.g. "spam.example.com")
+   * @param pattern - sender DID (did:chi:<public key>) or domain (e.g. "spam.example.com")
    */
   async blockSender(pattern: string): Promise<void> {
     if (!pattern || !pattern.trim()) {

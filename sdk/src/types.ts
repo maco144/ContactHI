@@ -99,7 +99,7 @@ export interface ChiEnvelope {
   version: '1.0'
   /** Unique message identifier (UUID v4) */
   message_id: string
-  /** Sender's DID, `did:chi:<address>` */
+  /** Sender's DID, `did:chi:<Ed25519 public key, 64 lowercase hex>` */
   sender_did: string
   /** Sender's Entity Identity code */
   sender_type: EntityType
@@ -119,7 +119,7 @@ export interface ChiEnvelope {
   created_at: number
   /** `message_id` this is a response to — see protocol-spec.md §9.3 */
   reply_to?: string
-  /** ed25519 signature over canonical JSON, hex-encoded. Optional in CHI/1.0. */
+  /** ed25519 signature over canonical JSON, hex-encoded. Routers require it. */
   signature?: string
 }
 
@@ -229,11 +229,11 @@ export interface ChiClientConfig {
   cosmos_rpc?: string
   /** CosmWasm contract address of the preference registry */
   registry_address?: string
-  /** DID of the sender (did:chi:cosmos1...) */
+  /** DID of the sender; to send, the one `didFromPrivateKey(private_key)` returns */
   sender_did?: string
   /** Sender entity type */
   sender_type?: EntityType
-  /** hex-encoded ed25519 private key for signing envelopes */
+  /** hex-encoded ed25519 private key for signing envelopes; required to send */
   private_key?: string
 }
 

@@ -52,32 +52,64 @@ import { InvalidEnvelopeError, SignatureError } from './errors'
 // ---------------------------------------------------------------------------
 
 /**
- * Recursively sort all object keys alphabetically.
- * Arrays are preserved as-is (element order is significant).
+ * Serialize parsed JSON with keys sorted at every level and no whitespace.
+ * Must produce the same bytes as `canonicalize` in the router's verifySender.ts.
+ * Built as a string because copying into an object loses a `__proto__` key and
+ * moves numeric keys to the front.
  */
-function sortKeys(value: unknown): unknown {
-  if (Array.isArray(value)) {
-    return value.map(sortKeys)
-  }
+function canonicalize(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalize).join(',')}]`
   if (value !== null && typeof value === 'object') {
-    const sorted: Record<string, unknown> = {}
-    for (const key of Object.keys(value as object).sort()) {
-      sorted[key] = sortKeys((value as Record<string, unknown>)[key])
-    }
-    return sorted
+    const obj = value as Record<string, unknown>
+    const members = Object.keys(obj).sort().map((k) => `${JSON.stringify(k)}:${canonicalize(obj[k])}`)
+    return `{${members.join(',')}}`
   }
-  return value
+  return JSON.stringify(value)
 }
 
 /**
  * Produce the canonical JSON string for signing: the envelope serialized
  * with all keys sorted alphabetically at every nesting level, with the
- * `signature` field omitted.
+ * `signature` field omitted. The round trip through JSON signs what is sent:
+ * a Date in the payload, for example, reaches the router as a string.
  */
 function canonicalJSON(envelope: ChiEnvelope): string {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const { signature: _sig, ...withoutSig } = envelope
-  return JSON.stringify(sortKeys(withoutSig))
+  return canonicalize(JSON.parse(JSON.stringify(withoutSig)))
+}
+
+// ---------------------------------------------------------------------------
+// Sender DID
+// ---------------------------------------------------------------------------
+
+/** `did:chi:<Ed25519 public key>`: lowercase only, so one key is one DID. */
+const SENDER_DID_PATTERN = /^did:chi:([0-9a-f]{64})$/
+
+/**
+ * The sender DID that belongs to a private key (protocol-spec.md §4.2).
+ *
+ * @param private_key - hex-encoded 32-byte ed25519 private key
+ * @throws SignatureError if the key is invalid
+ */
+export async function didFromPrivateKey(private_key: string): Promise<string> {
+  return `did:chi:${bytesToHex(await ed.getPublicKeyAsync(parsePrivateKey(private_key)))}`
+}
+
+function parsePrivateKey(private_key: string): Uint8Array {
+  let bytes: Uint8Array
+  try {
+    bytes = hexToBytes(private_key)
+  } catch {
+    throw new SignatureError('SIGNING_FAILED', 'private_key must be a valid hex string')
+  }
+  if (bytes.length !== 32) {
+    throw new SignatureError(
+      'SIGNING_FAILED',
+      `ed25519 private key must be 32 bytes, got ${bytes.length}`
+    )
+  }
+  return bytes
 }
 
 // ---------------------------------------------------------------------------
@@ -155,23 +187,18 @@ export function createEnvelope(params: {
  * @param private_key - hex-encoded 32-byte ed25519 private key
  * @returns           - New envelope object with `signature` field set
  *
- * @throws SignatureError if the key is invalid
+ * @throws SignatureError if the key is invalid or is not the key in `sender_did`
  */
 export async function signEnvelope(
   envelope: ChiEnvelope,
   private_key: string
 ): Promise<ChiEnvelope> {
-  let privKeyBytes: Uint8Array
-  try {
-    privKeyBytes = hexToBytes(private_key)
-  } catch {
-    throw new SignatureError('SIGNING_FAILED', 'private_key must be a valid hex string')
-  }
-
-  if (privKeyBytes.length !== 32) {
+  const privKeyBytes = parsePrivateKey(private_key)
+  const did = await didFromPrivateKey(private_key)
+  if (envelope.sender_did !== did) {
     throw new SignatureError(
       'SIGNING_FAILED',
-      `ed25519 private key must be 32 bytes, got ${privKeyBytes.length}`
+      `sender_did does not belong to private_key: expected ${did}, got ${envelope.sender_did}`
     )
   }
 
@@ -194,15 +221,8 @@ export async function signEnvelope(
 /**
  * Verify the ed25519 signature on a CHI envelope.
  *
- * The public key is derived from the sender's DID address using Cosmos
- * key derivation conventions. For v1, the public key must be retrievable
- * from the on-chain account registry or provided out-of-band.
- *
- * This implementation verifies against a public key embedded as the
- * last 32 bytes of the 64-byte signature (convention for self-contained
- * verification in CHI v1). For production use, resolve the sender's
- * public key from the chain.
- *
+ * @param public_key - hex public key to check against; defaults to the key in
+ *                     `sender_did`, which is what a router checks
  * @returns true if the signature is valid, false otherwise
  */
 export async function verifyEnvelope(
@@ -227,22 +247,17 @@ export async function verifyEnvelope(
     return false
   }
 
-  if (public_key) {
-    try {
-      pubKeyBytes = hexToBytes(public_key)
-    } catch {
-      return false
-    }
-  } else {
-    // CHI v1 fallback: derive public key from private key is not possible
-    // without the private key. In v1, the router stores the public key
-    // during registration. This path returns false when no key is provided.
+  const key = public_key ?? SENDER_DID_PATTERN.exec(envelope.sender_did)?.[1]
+  if (!key) return false
+  try {
+    pubKeyBytes = hexToBytes(key)
+  } catch {
     return false
   }
 
   try {
     messageBytes = new TextEncoder().encode(canonicalJSON(envelope))
-    return await ed.verifyAsync(sigBytes, messageBytes, pubKeyBytes)
+    return await ed.verifyAsync(sigBytes, messageBytes, pubKeyBytes, { zip215: false })
   } catch {
     return false
   }
@@ -268,7 +283,7 @@ const MAX_TTL_SECONDS = 604_800 // 7 days
  * Type guard: validate that an unknown value is a structurally valid ChiEnvelope.
  *
  * This checks all required fields are present with correct types and values.
- * It does NOT verify the cryptographic signature.
+ * It does NOT verify the signature, and an envelope that is not signed yet passes.
  */
 export function validateEnvelope(envelope: unknown): envelope is ChiEnvelope {
   if (typeof envelope !== 'object' || envelope === null) return false
@@ -282,7 +297,7 @@ export function validateEnvelope(envelope: unknown): envelope is ChiEnvelope {
   if (typeof msg['message_id'] !== 'string' || !msg['message_id']) return false
   if (typeof msg['sender_did'] !== 'string' || !msg['sender_did']) return false
   if (typeof msg['recipient_did'] !== 'string' || !msg['recipient_did']) return false
-  if (!(msg['sender_did'] as string).startsWith('did:')) return false
+  if (!SENDER_DID_PATTERN.test(msg['sender_did'] as string)) return false
   if (!(msg['recipient_did'] as string).startsWith('did:')) return false
 
   // Sender entity type
@@ -336,14 +351,12 @@ export function isExpired(envelope: ChiEnvelope): boolean {
 
 function hexToBytes(hex: string): Uint8Array {
   const clean = hex.startsWith('0x') ? hex.slice(2) : hex
-  if (clean.length % 2 !== 0) {
-    throw new Error('Hex string must have an even number of characters')
+  if (!/^([0-9a-f]{2})*$/i.test(clean)) {
+    throw new Error('Expected an even number of hex characters')
   }
   const bytes = new Uint8Array(clean.length / 2)
   for (let i = 0; i < bytes.length; i++) {
-    const byte = parseInt(clean.slice(i * 2, i * 2 + 2), 16)
-    if (isNaN(byte)) throw new Error(`Invalid hex character at position ${i * 2}`)
-    bytes[i] = byte
+    bytes[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16)
   }
   return bytes
 }

@@ -6,15 +6,17 @@
 #   public:  health → POST /v1/send → GET /v1/status, through TLS + proxy
 #   on box:  container state, SpacetimeDB heartbeat, advertised endpoint, logs
 #
-# Usage: scripts/diagnose.sh            (needs `ssh rising`, curl, jq)
+# Usage: scripts/diagnose.sh            (needs `ssh rising`, curl, jq, openssl 3)
 #   CHI_URL=https://… CHI_HOST=… CHI_NODE_ID=… to point it elsewhere.
 #   CHI_RECIPIENT=did:chi:… is required once a registry is configured: an account
-#   whose preferences allow this sender (did:chi:diagnose, AA, inform).
+#   whose preferences allow any AA sender to inform (the sender's key is new each run).
 # Exit 0 = no FAIL (WARNs allowed), 1 = something is broken.
 #
-# Leaves one message in agent_inbox per run, from did:chi:diagnose.
+# Leaves one message in agent_inbox per run, to CHI_RECIPIENT,
+# signed with a key made for that run.
 
 set -uo pipefail
+source "$(dirname "$0")/sign.sh"
 
 CHI_URL="${CHI_URL:-https://chi.delivery}"
 CHI_HOST="${CHI_HOST:-rising}"
@@ -29,7 +31,7 @@ warn() { printf '  %sWARN%s  %s\n' "$Y" "$N" "$1"; WARNS=$((WARNS+1)); }
 fail() { printf '  %sFAIL%s  %s\n' "$R" "$N" "$1"; FAILS=$((FAILS+1)); }
 info() { printf '  %s%s%s\n' "$D" "$1" "$N"; }
 
-for bin in curl jq ssh; do
+for bin in curl jq ssh openssl; do
   command -v "$bin" >/dev/null || { echo "missing dependency: $bin" >&2; exit 2; }
 done
 
@@ -50,13 +52,18 @@ else
 fi
 
 msg_id="diag-$(date +%s)-$$"
-envelope=$(jq -nc --arg id "$msg_id" --arg to "$CHI_RECIPIENT" --argjson now "$(date +%s%3N)" '{
+key=$(mktemp); trap 'rm -f "$key"' EXIT
+new_key "$key"
+envelope=$(sign_envelope "$key" "$(jq -nc --arg id "$msg_id" --arg did "$(key_did "$key")" --arg to "$CHI_RECIPIENT" --argjson now "$(date +%s%3N)" '{
   version: "1.0", message_id: $id,
-  sender_did: "did:chi:diagnose", sender_type: "AA",
+  sender_did: $did, sender_type: "AA",
   recipient_did: $to,
   intent: "inform.diagnostic",
   payload: "scripts/diagnose.sh smoke test", payload_type: "text/plain",
-  created_at: $now, ttl_seconds: 300 }')
+  created_at: $now, ttl_seconds: 300 }')")
+if ! jq -e '.signature | length == 128' <<<"$envelope" >/dev/null 2>&1; then
+  echo "cannot sign the test message: needs openssl 3 with ed25519" >&2; exit 2
+fi
 
 send=$(curl -s -m 15 -w '\n%{http_code}' -X POST "$CHI_URL/v1/send" \
   -H 'content-type: application/json' -d "$envelope")
@@ -88,7 +95,7 @@ box=$(ssh -o ConnectTimeout=10 -o BatchMode=yes "$CHI_HOST" "
   echo '#nodes'; curl -s -m 5 -X POST localhost:3000/v1/database/$STDB_DB/sql --data-raw 'SELECT * FROM router_nodes'
   echo; echo '#now'; date +%s%3N
   echo '#errors'; sudo docker logs --since 24h chi-router 2>&1 | grep -ciE 'error|fail|unhandled'
-  echo '#grants'; sudo docker logs --since 24h chi-router 2>&1 | grep 'UNENFORCED: granting' | grep -vc 'did:chi:diagnose'
+  echo '#grants'; sudo docker logs --since 24h chi-router 2>&1 | grep 'UNENFORCED: granting' | grep -vcF '$CHI_RECIPIENT'
   echo '#disk'; df -P / | awk 'NR==2 {print \$5}'
 " 2>&1)
 if [ $? -ne 0 ] && ! grep -q '^#container' <<<"$box"; then
