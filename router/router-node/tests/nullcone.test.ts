@@ -11,7 +11,10 @@ const feed = createServer((req, res) => {
   if (did.startsWith('unknown')) res.statusCode = 404;
   if (did.startsWith('broken')) res.statusCode = 500;
   res.setHeader('content-type', 'application/json');
-  res.end(JSON.stringify({ did, blocked: did.startsWith('bad') }));
+  // 'turning' is clean at first; from the second lookup on it is blocked, and that answer comes later.
+  const turned = did === 'turning' && asked.length > 1;
+  const answer = JSON.stringify({ did, blocked: turned || did.startsWith('bad') });
+  setTimeout(() => res.end(answer), turned ? 50 : 0);
 });
 let nullcone: typeof import('../src/services/nullcone');
 
@@ -47,18 +50,24 @@ test('a failed lookup lets the sender through and is not remembered', async () =
   assert.deepEqual(asked, ['broken', 'broken']);
 });
 
-for (const kind of ['good', 'bad', 'unknown']) {
-  test(`the oldest of too many senders is asked for again (${kind})`, async (t) => {
-    t.mock.method(console, 'warn', () => {}); // one line per blocked sender
-    const first = `${kind}-first`, second = `${kind}-second`;
-    await isBlocked(first);
-    await isBlocked(second);
-    const rest = Array.from({ length: nullcone.MAX_CACHED_SENDERS - 1 }, (_, i) => `${kind}-${i}`);
-    while (rest.length) await Promise.all(rest.splice(0, 100).map(isBlocked));
+test('two lookups at once: the later answer replaces the earlier one', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  assert.deepEqual((await Promise.all([isBlocked('turning'), isBlocked('turning')])).sort(), [false, true]);
+  assert.equal(await isBlocked('turning'), true);
+  assert.equal(asked.length, 2);
+  t.mock.timers.tick(60_000);
+  assert.equal(await isBlocked('turning'), true);
+  assert.equal(asked.length, 3);
+});
 
-    asked = [];
-    await isBlocked(second);
-    await isBlocked(first);
-    assert.deepEqual(asked, [first]);
-  });
-}
+test('the oldest of too many senders is asked for again', async () => {
+  await isBlocked('first');
+  await isBlocked('second');
+  const rest = Array.from({ length: nullcone.MAX_CACHED_SENDERS - 1 }, (_, i) => `sender-${i}`);
+  while (rest.length) await Promise.all(rest.splice(0, 100).map(isBlocked));
+
+  asked = [];
+  await isBlocked('second');
+  await isBlocked('first');
+  assert.deepEqual(asked, ['first']);
+});
