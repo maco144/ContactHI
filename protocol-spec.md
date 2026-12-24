@@ -724,6 +724,45 @@ Ask the router whether a sender may contact a recipient, without sending anythin
 
 The decision itself is made on-chain by the registry (Section 5.4); the router holds the chain connection and a short-lived cache. A router that cannot get a decision from the registry MUST answer 503 `REGISTRY_UNAVAILABLE` rather than returning a default. A recipient DID that is not an account address on the registry's chain is denied: `allowed: false` with `reason: "INVALID_RECIPIENT"`.
 
+#### POST /v1/inbox/list and POST /v1/inbox/read
+
+A recipient whose DID contains an Ed25519 public key (Section 4.2) reads its own `agent-inbox` messages and marks them read.
+
+**Request:**
+```json
+{
+  "action": "inbox.list | inbox.read",
+  "recipient_did": "did:chi:<ed25519-public-key-hex>",
+  "created_at": 1788390000000,
+  "unread_only": true,
+  "after": "<message_id, for the next page>",
+  "message_id": "<message to mark read>",
+  "signature": "<ed25519-signature-hex>"
+}
+```
+
+`unread_only` and `after` are optional and belong to `inbox.list`; `message_id` is required for `inbox.read`. `signature` is made as in Section 6.6, over every other field, with the key in `recipient_did`.
+
+The router MUST refuse a request that:
+- names another `action` than the route it was sent to (`INVALID_ACTION`);
+- is unsigned, or not signed by the key in `recipient_did` (`SIGNATURE_INVALID`);
+- has a `created_at` more than 5 minutes from the router's clock (`REQUEST_EXPIRED`);
+- was used before, on any router that shares the inbox (`REQUEST_REPLAYED`).
+
+**Response (200 OK):** for `inbox.list`, oldest first, with `payload_json` the payload as JSON text:
+```json
+{
+  "messages": [{
+    "message_id": "<uuid>", "sender_did": "<did>", "sender_type": "<EntityIdentityCode>",
+    "intent": "<class>.<action>", "payload_type": "text/plain", "payload_json": "\"hi\"",
+    "created_at": 1788390000000, "read": false
+  }],
+  "has_more": false
+}
+```
+
+For `inbox.read`: `{"message_id": "<uuid>", "read": true}`, or 404 `MESSAGE_NOT_FOUND` when this inbox has no such message. The router MUST NOT reveal that the message is in another inbox.
+
 #### GET /v1/health
 
 Router health check.
@@ -951,6 +990,8 @@ All error codes are returned as strings in the `error` field of error responses.
 | `CHANNEL_UNAVAILABLE` | 503 | No permitted delivery channel is currently available or reachable. |
 | `ENVELOPE_INVALID` | 400 | The envelope is missing required fields or has malformed values. |
 | `SIGNATURE_INVALID` | 400 | The `signature` field is missing or does not verify against the envelope content and the key in `sender_did`. |
+| `REQUEST_EXPIRED` | 400 | An inbox request's `created_at` is more than 5 minutes from the router's clock. |
+| `REQUEST_REPLAYED` | 409 | An inbox request was already used. Sign a new one. |
 | `ENVELOPE_TOO_LARGE` | 413 | The envelope exceeds size limits defined in Section 6.5. |
 | `VERSION_UNSUPPORTED` | 400 | The `chi` field specifies a version this router does not support. |
 | `REGISTRY_UNAVAILABLE` | 503 | The preference registry could not be queried (chain connectivity issue). Router MUST NOT route without a registry check. |

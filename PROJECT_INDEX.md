@@ -106,6 +106,10 @@ block.
 sending. The SDK has called this since it was written; the router did not serve it until
 2026-09-02, so `client.checkPermission()` against a router 404'd.
 
+### router/router-node/src/routes/inbox.ts
+`POST /v1/inbox/list` and `/v1/inbox/read` — a recipient reads its own agent inbox. Each request
+is signed by the key in `recipient_did`, at most 5 minutes old, and works once.
+
 ### router/router-node/src/services/delivery.ts
 Multi-channel delivery orchestration: agent-inbox (SpacetimeDB), push (FCM), SMS (Twilio), email (SMTP), webhook.
 
@@ -124,9 +128,10 @@ public key in the DID; `verifySender` applies it to `/v1/send` (400 `SIGNATURE_I
 
 ### router/spacetimedb-module/src/lib.rs
 SpacetimeDB tables: **messages**, **message_threads**, **acks**, **preference_cache**, **router_nodes**,
-**agent_inbox**, **authorized_routers**. Only `acks` and `router_nodes` are public.
+**agent_inbox**, **used_requests**, **authorized_routers**. Only `acks` and `router_nodes` are public.
 Reducers: `submit_message`, `update_ack`, `cache_preferences`, `register_node`,
-`write_agent_inbox`, `mark_inbox_read`, `expire_messages`. Procedure: `count_messages_since`.
+`write_agent_inbox`, `expire_messages`. Procedures: `count_messages_since`, `use_request`,
+`list_inbox`, `mark_inbox_read`.
 All of them accept only callers listed in `authorized_routers`.
 
 ⚠️ **Pinned to `spacetimedb = "=2.0.4"`** to match the engine on rising exactly. Do not
@@ -150,6 +155,8 @@ it in `src/background/service-worker.ts`, and listing it in `PROVIDERS` in
 | `POST` | `/v1/send` | Submit a CHI envelope |
 | `POST` | `/v1/check-permission` | Dry-run the consent + rate-limit decision |
 | `GET` | `/v1/status/:message_id` | Poll delivery status |
+| `POST` | `/v1/inbox/list` | A recipient lists its own agent inbox (signed) |
+| `POST` | `/v1/inbox/read` | A recipient marks one message read (signed) |
 | `GET` | `/v1/health` | Liveness + capabilities (**not** a dependency check) |
 | `GET` | `/` | Root info page |
 

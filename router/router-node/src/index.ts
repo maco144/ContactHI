@@ -5,6 +5,7 @@ import { healthRouter } from './routes/health';
 import { sendRouter } from './routes/send';
 import { statusRouter } from './routes/status';
 import { checkPermissionRouter } from './routes/checkPermission';
+import { inboxRouter } from './routes/inbox';
 import { rateLimitMiddleware } from './middleware/rateLimit';
 import { registerNode, startHeartbeat, startExpirySweep } from './services/spacetime';
 
@@ -21,6 +22,7 @@ app.use('/v1/health', healthRouter);
 app.use('/v1/send', sendRouter);
 app.use('/v1/status', statusRouter);
 app.use('/v1/check-permission', checkPermissionRouter);
+app.use('/v1/inbox', inboxRouter);
 
 // Root — node info page
 app.get('/', (_req, res) => {

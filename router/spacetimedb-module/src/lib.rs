@@ -9,7 +9,7 @@
 //! Publish:
 //!   spacetime publish contacthi --server http://localhost:3000
 
-use spacetimedb::{Identity, ProcedureContext, ReducerContext, Table};
+use spacetimedb::{Identity, ProcedureContext, ReducerContext, SpacetimeType, Table};
 
 // ---------------------------------------------------------------------------
 // Table definitions
@@ -123,6 +123,7 @@ pub struct RouterNode {
 pub struct AgentInboxEntry {
     #[primary_key]
     pub message_id: String,
+    #[index(btree)]
     pub recipient_did: String,
     pub sender_did: String,
     /// Entity Identity code (CA, LM, GN, AA, RB, DR, VH, US, CP, HS) — spec §4.3
@@ -134,6 +135,31 @@ pub struct AgentInboxEntry {
     /// Unix timestamp in milliseconds
     pub created_at: u64,
     pub read: bool,
+}
+
+/// Signatures of inbox requests that were already used, so none works twice.
+/// Shared by all routers; `expire_messages` removes old rows.
+#[spacetimedb::table(name = "used_requests", accessor = used_requests)]
+pub struct UsedRequest {
+    #[primary_key]
+    pub signature: String,
+    /// Unix timestamp in milliseconds
+    pub used_at: u64,
+}
+
+/// Routers refuse a request older than 5 minutes, so its signature has to be
+/// kept at least that long. An hour leaves room for clocks that differ.
+const USED_REQUEST_KEEP_MS: u64 = 60 * 60 * 1_000;
+
+/// One `list_inbox` answer stops at this many entries, or at the entry that
+/// takes the payloads past this many bytes.
+const INBOX_PAGE_ENTRIES: usize = 50;
+const INBOX_PAGE_BYTES: usize = 1024 * 1024;
+
+#[derive(SpacetimeType)]
+pub struct InboxPage {
+    pub entries: Vec<AgentInboxEntry>,
+    pub has_more: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -425,22 +451,6 @@ pub fn write_agent_inbox(
     Ok(())
 }
 
-/// Marks an inbox entry read, on behalf of the recipient's agent.
-#[spacetimedb::reducer]
-pub fn mark_inbox_read(ctx: &ReducerContext, message_id: String) -> Result<(), String> {
-    require_router(ctx)?;
-    let Some(entry) = ctx.db.agent_inbox().message_id().find(&message_id) else {
-        log::warn!("mark_inbox_read: unknown message_id={}", message_id);
-        return Ok(());
-    };
-
-    ctx.db.agent_inbox().message_id().update(AgentInboxEntry {
-        read: true,
-        ..entry
-    });
-    Ok(())
-}
-
 /// Called periodically (e.g. by a scheduled reducer or external cron) to expire
 /// messages whose TTL has elapsed.  Marks their acks as "expired" and cleans
 /// stale preference-cache entries.
@@ -484,6 +494,13 @@ pub fn expire_messages(ctx: &ReducerContext) -> Result<(), String> {
         evicted_prefs += 1;
     }
 
+    // Forget used request signatures that are too old to be accepted again.
+    for used in ctx.db.used_requests().iter() {
+        if used.used_at + USED_REQUEST_KEEP_MS < ts {
+            ctx.db.used_requests().signature().delete(&used.signature);
+        }
+    }
+
     // Evict router nodes that haven't sent a heartbeat in over 5 minutes.
     let stale_threshold_ms: u64 = 5 * 60 * 1_000;
     let mut evicted_nodes: u32 = 0;
@@ -510,13 +527,13 @@ pub fn expire_messages(ctx: &ReducerContext) -> Result<(), String> {
 
 // ---------------------------------------------------------------------------
 // Procedures
+//
+// Over HTTP a refusal is a 200 with body `[1, "reason"]` (`[0, value]` on
+// success): unlike a reducer's, a procedure's `Err` is an ordinary return value.
 // ---------------------------------------------------------------------------
 
 /// Count messages accepted from one sender to one recipient since `since_ms`.
 /// Lets a router apply a rate limit without read access to `messages`.
-///
-/// Over HTTP a refusal is a 200 with body `[1, "reason"]` (`[0, n]` on success):
-/// unlike a reducer's, a procedure's `Err` is an ordinary return value.
 #[spacetimedb::procedure]
 pub fn count_messages_since(
     ctx: &mut ProcedureContext,
@@ -534,5 +551,84 @@ pub fn count_messages_since(
             .filter(|m| m.sender_did == sender_did && m.created_at >= since_ms)
             .count();
         Ok(sent as u64)
+    })
+}
+
+/// Record the signature of an inbox request the router has verified.
+/// `false` means it was used before and the router must refuse the request.
+#[spacetimedb::procedure]
+pub fn use_request(ctx: &mut ProcedureContext, signature: String) -> Result<bool, String> {
+    ctx.try_with_tx(|tx| {
+        require_router(tx)?;
+        let row = UsedRequest { signature: signature.clone(), used_at: now_ms(tx) };
+        Ok(tx.db.used_requests().try_insert(row).is_ok())
+    })
+}
+
+/// One page of a recipient's inbox, oldest first. `after` is the message_id the
+/// previous page ended with, or empty for the first page.
+#[spacetimedb::procedure]
+pub fn list_inbox(
+    ctx: &mut ProcedureContext,
+    recipient_did: String,
+    unread_only: bool,
+    after: String,
+) -> Result<InboxPage, String> {
+    ctx.try_with_tx(|tx| {
+        require_router(tx)?;
+        let inbox = tx.db.agent_inbox();
+        let start = inbox
+            .message_id()
+            .find(&after)
+            .filter(|e| e.recipient_did == recipient_did)
+            .map(|e| (e.created_at, e.message_id));
+
+        // Only the sort keys are collected, so a full inbox does not fill memory.
+        let mut found: Vec<(u64, String)> = inbox
+            .recipient_did()
+            .filter(&recipient_did)
+            .filter(|e| !(unread_only && e.read))
+            .map(|e| (e.created_at, e.message_id))
+            .filter(|key| start.as_ref().map_or(true, |start| key > start))
+            .collect();
+        found.sort();
+
+        let mut entries = Vec::new();
+        let mut bytes = 0;
+        for (_, message_id) in &found {
+            if entries.len() == INBOX_PAGE_ENTRIES || bytes >= INBOX_PAGE_BYTES {
+                break;
+            }
+            if let Some(entry) = inbox.message_id().find(message_id) {
+                bytes += entry.payload_json.len();
+                entries.push(entry);
+            }
+        }
+        let has_more = entries.len() < found.len();
+        Ok(InboxPage { entries, has_more })
+    })
+}
+
+/// Mark one inbox entry read. The public ack does not change: the sender is not
+/// told. `false` means this recipient has no such message.
+#[spacetimedb::procedure]
+pub fn mark_inbox_read(
+    ctx: &mut ProcedureContext,
+    recipient_did: String,
+    message_id: String,
+) -> Result<bool, String> {
+    ctx.try_with_tx(|tx| {
+        require_router(tx)?;
+        let inbox = tx.db.agent_inbox();
+        let Some(entry) = inbox.message_id().find(&message_id) else {
+            return Ok(false);
+        };
+        if entry.recipient_did != recipient_did {
+            return Ok(false);
+        }
+        if !entry.read {
+            inbox.message_id().update(AgentInboxEntry { read: true, ..entry });
+        }
+        Ok(true)
     })
 }
