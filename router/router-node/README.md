@@ -268,9 +268,9 @@ Senders can contact any router node — the node that accepts a message records 
    spacetime publish contacthi --server http://localhost:3000 ./spacetimedb-module
    ```
 
-2. Create an identity for this router. The token is a secret: keep it in the router's environment, never in the repo.
+2. Create an identity for this router. The token is a secret: write it outside the checkout, copy it into the router's environment, then delete the file.
    ```bash
-   (umask 077; curl -s -X POST http://localhost:3000/v1/identity > router-identity.json)   # {"identity": "c200…", "token": "…"}
+   (umask 077; curl -s -X POST http://localhost:3000/v1/identity > ~/router-identity.json)   # {"identity": "c200…", "token": "…"}
    ```
 
 3. Authorize that identity, as the database owner (the identity that published the module):

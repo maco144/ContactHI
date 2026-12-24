@@ -21,8 +21,8 @@ use spacetimedb::{Identity, ProcedureContext, ReducerContext, Table};
 /// owner. A module cannot look its owner up, and `init` does not run when an
 /// existing database is updated, so there is no reducer for this:
 ///
-///   spacetime sql contacthi "INSERT INTO authorized_routers (identity, label) VALUES (0x…, 'node-1')"
-///   spacetime sql contacthi "DELETE FROM authorized_routers WHERE identity = 0x…"
+///   spacetime sql --server local contacthi "INSERT INTO authorized_routers (identity, label) VALUES (0x…, 'node-1')"
+///   spacetime sql --server local contacthi "DELETE FROM authorized_routers WHERE identity = 0x…"
 #[spacetimedb::table(name = "authorized_routers", accessor = authorized_routers)]
 pub struct AuthorizedRouter {
     #[primary_key]

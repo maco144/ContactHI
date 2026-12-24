@@ -290,6 +290,11 @@ ssh rising 'cd ~/ContactHI-build/router-node && docker build -t chi-router:lates
 ssh rising 'cd /opt/services/contacthi/router && sudo docker compose -f docker-compose.prod.yml up -d --force-recreate'
 ```
 
+The router needs `SPACETIMEDB_TOKEN` in that env or it exits at startup, and its identity must
+be in `authorized_routers` (steps in `router/router-node/README.md`). When a change touches
+both sides, deploy the router first, then publish the module. Images built before
+`SPACETIMEDB_TOKEN` existed, `pre-20260901` included, cannot write to the current module.
+
 ⚠️ **A 200 from `/v1/health` does not mean the router works.** It reports process liveness
 only and touches neither SpacetimeDB nor the registry. Between 2026-03-13 and 2026-09-01 it
 returned `"status":"ok"` while every write 404'd. Smoke-test the real path instead:
