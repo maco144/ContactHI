@@ -41,7 +41,7 @@ npm install
 npm run build          # tsc compile to dist/
 npm start              # node dist/index.js
 npm run dev            # ts-node src/index.ts (if configured)
-npm test               # node:test, no network needed
+npm test               # node:test, no network needed (installs sdk/ if needed)
 
 # Docker
 docker build -t chi-router .
@@ -107,7 +107,11 @@ contract is the open item.**
 ### Envelope Signing (sdk/src/envelope.ts)
 - Ed25519 via `@noble/ed25519`
 - Canonical JSON: keys sorted alphabetically at all nesting levels, `signature` field omitted before signing
-- Signature verification currently optional (required in CHI/1.1)
+- `sender_did` is `did:chi:<Ed25519 public key, 64 lowercase hex>`: the key is in the DID, so
+  there is no lookup. A new key is a new identity. Recipient DIDs keep their format
+- Mandatory: the SDK does not send unsigned; the router answers 400 `SIGNATURE_INVALID`
+- The router verifies in `middleware/verifySender.ts`. Its `canonicalize` and the SDK's must
+  produce the same bytes; the router tests run the SDK against the route to check that
 
 ### SpacetimeDB as Shared State
 - All router nodes are stateless — shared state lives in SpacetimeDB
@@ -205,8 +209,8 @@ until 2026-09-02, so every `client.checkPermission()` aimed at a router 404'd.
 ## Envelope Validation Rules (router/router-node/src/middleware/validate.ts)
 
 - `version` must be `"1.0"`
-- `message_id`, `sender_did`, `recipient_did`, `intent`, `payload`, `payload_type`, `created_at`, `ttl_seconds` — all required
-- DIDs must start with `"did:"`
+- `message_id`, `sender_did`, `recipient_did`, `intent`, `payload`, `payload_type`, `created_at`, `ttl_seconds`, `signature` — all required
+- `sender_did` must be `did:chi:<64 lowercase hex>`; `recipient_did` must start with `"did:"`
 - `sender_type` ∈ Entity Identity codes `{CA, LM, GN, AA, RB, DR, VH, US, CP, HS}` — the on-chain vocabulary (spec §4.3)
 - `intent` format: `^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$`, and the namespace MUST be a registry Intent class (`inform|collect|authorize|escalate|result`) — an intent that cannot match a rule is rejected rather than silently dropped
 - `ttl_seconds`: 1–604800 (7 days)
@@ -238,13 +242,14 @@ until 2026-09-02, so every `client.checkPermission()` aimed at a router 404'd.
 ## SDK Usage Pattern
 
 ```typescript
-import { ChiClient } from '@contacthi/sdk'
+import { ChiClient, didFromPrivateKey } from '@contacthi/sdk'
 
+const private_key = process.env.CHI_PRIVATE_KEY!
 const client = new ChiClient({
   router_url: 'https://router.chi.network',
-  sender_did: 'did:chi:cosmos1...',
+  sender_did: await didFromPrivateKey(private_key),
   sender_type: 'AA',
-  private_key: process.env.CHI_PRIVATE_KEY,
+  private_key,
 })
 
 // Always check permission before sending
@@ -270,8 +275,7 @@ const ack = await client.waitForAck(message_id, 60000)
 
 Current: **CHI/1.0 Draft** (wire format settled 2026-09-02)
 
-Planned CHI/1.1 changes: mandatory envelope signatures; removal of the deprecated
-`Reach*` SDK aliases.
+Planned CHI/1.1 changes: removal of the deprecated `Reach*` SDK aliases.
 
 ⚠️ **The envelope is flat and the vocabulary is the contract's.** Until 2026-09-02 the
 SDK emitted a nested envelope (`sender.did`, `chi`, `ttl`) with `INFORM`-style intents
@@ -315,7 +319,7 @@ Exit 1 on any FAIL. `created_at` is Unix **milliseconds** — an ISO string is a
 
 ## Testing Philosophy
 
-- SDK tests live in `sdk/tests/` and use Jest + ts-jest (101 tests)
+- SDK tests live in `sdk/tests/` and use Jest + ts-jest (108 tests)
 - Contract tests live in `contracts/src/tests.rs`, run with `cargo test` (31 tests)
 - ⚠️ **`cargo test` on zero tests prints `test result: ok`.** The contract had no
   tests at all until 2026-09-02 and reported success the whole time. Check the
@@ -327,6 +331,7 @@ Exit 1 on any FAIL. `created_at` is Unix **milliseconds** — an ISO string is a
 - `scripts/test-spacetime.sh` runs the module and the router against a throwaway local
   engine: caller checks on every reducer, table access, send → status. Run it when you
   change either side; a new reducer must be added to its `CALLS` list or it fails
-- Router tests live in `router/router-node/tests/`, run with `npm test` (12 tests): a real
-  router process against a fake chain RPC and a fake SpacetimeDB
+- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 22 tests):
+  `consent.test.ts` runs a real router process against a fake chain RPC and a fake SpacetimeDB;
+  `send.test.ts` checks sender signatures on `/v1/send` with envelopes from the SDK
 - All SDK tests mock CosmWasm and SpacetimeDB HTTP calls (no live chain required)

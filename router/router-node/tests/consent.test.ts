@@ -10,6 +10,7 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { toBech32 } from '@cosmjs/encoding';
 import { QuerySmartContractStateResponse } from 'cosmjs-types/cosmwasm/wasm/v1/query';
+import { didFromPrivateKey, signEnvelope } from '../../../sdk/src';
 
 const address = (byte: number, prefix = 'cosmos', length = 20) =>
   toBech32(prefix, new Uint8Array(length).fill(byte));
@@ -94,6 +95,9 @@ async function freePort(): Promise<number> {
 const routers: ChildProcess[] = [];
 let dbPort: number;
 
+const KEY = 'a'.repeat(64); // a test key, used nowhere else
+let sender: string;
+
 async function startRouter(env: Record<string, string>): Promise<string> {
   const port = await freePort();
   const router = spawn(process.execPath, ['-r', 'ts-node/register', 'src/index.ts'], {
@@ -127,7 +131,7 @@ async function post(url: string, body: unknown): Promise<{ status: number; body:
 }
 
 const question = (recipient_did: unknown) => ({
-  sender_did: 'did:chi:sender', sender_type: 'AA', recipient_did, intent: 'inform.test',
+  sender_did: sender, sender_type: 'AA', recipient_did, intent: 'inform.test',
 });
 let nextId = 0;
 
@@ -135,10 +139,11 @@ let nextId = 0;
 async function ask(url: string, recipient_did: unknown) {
   const check = await post(`${url}/v1/check-permission`, question(recipient_did));
   dbCalls = [];
-  const send = await post(`${url}/v1/send`, {
+  const envelope = {
     ...question(recipient_did), version: '1.0', message_id: `m${nextId++}`, payload: 'hi',
     payload_type: 'text/plain', created_at: Date.now(), ttl_seconds: 300,
-  });
+  };
+  const send = await post(`${url}/v1/send`, await signEnvelope(envelope as any, KEY));
   // register_node is the heartbeat, not part of a send.
   return { check, send, stored: dbCalls.filter((name) => name !== 'register_node') };
 }
@@ -161,6 +166,7 @@ let url: string;
 let rpcPort: number;
 
 before(async () => {
+  sender = await didFromPrivateKey(KEY);
   dbPort = await listen(db);
   rpcPort = await freePort(); // nothing listens here yet
   url = await startRouter({
@@ -233,7 +239,7 @@ test('malformed recipient: denied without asking the registry', async () => {
   for (const recipient of [7, [did(12)]]) {
     const { check, send, stored } = await ask(url, recipient);
     assert.deepEqual([check.status, check.body.error], [400, 'MISSING_FIELD']);
-    assert.deepEqual([send.status, send.body.error], [400, 'INVALID_DID']);
+    assert.deepEqual([send.status, send.body.error], [400, 'MISSING_FIELD']);
     assert.deepEqual(stored, []);
   }
   assert.equal(chainQueries, before);

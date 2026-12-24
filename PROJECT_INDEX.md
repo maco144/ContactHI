@@ -85,8 +85,8 @@ CosmWasm smart contract handling on-chain preference registration.
 
 ### router/router-node/src/routes/send.ts
 `POST /v1/send` — Primary message submission endpoint.
-- Validates CHI envelope → queries preference registry → checks Nullcone threat feed → delivers via channel → writes ack to SpacetimeDB
-- Returns 202 (delivered/pending/failed), 403 (blocked), 429 (rate limited), 503 (no decision from the registry)
+- Validates CHI envelope and sender signature → queries preference registry → checks Nullcone threat feed → delivers via channel → writes ack to SpacetimeDB
+- Returns 202 (delivered/pending/failed), 400 (invalid envelope or signature), 403 (blocked), 429 (rate limited), 503 (no decision from the registry)
 
 ### router/router-node/src/services/registry.ts
 Queries CosmWasm preference registry to check if sender is allowed to contact recipient.
@@ -112,11 +112,15 @@ Multi-channel delivery orchestration: agent-inbox (SpacetimeDB), push (FCM), SMS
 ### router/router-node/src/middleware/validate.ts
 CHI envelope structural validation (version, DIDs, intent format, TTL, clock skew).
 
+### router/router-node/src/middleware/verifySender.ts
+Sender signature check: `isSignedBy(did, message)` verifies any signed JSON object against the
+public key in the DID; `verifySender` applies it to `/v1/send` (400 `SIGNATURE_INVALID`).
+
 ### sdk/src/client.ts
 `ChiClient` — main SDK class: `send()`, `checkPermission()`, `waitForAck()`, `preferences`.
 
 ### sdk/src/envelope.ts
-`createEnvelope()`, `signEnvelope()` (Ed25519), `verifyEnvelope()`, `validateEnvelope()`, `isExpired()`.
+`didFromPrivateKey()`, `createEnvelope()`, `signEnvelope()` (Ed25519), `verifyEnvelope()`, `validateEnvelope()`, `isExpired()`.
 
 ### router/spacetimedb-module/src/lib.rs
 SpacetimeDB tables: **messages**, **message_threads**, **acks**, **preference_cache**, **router_nodes**,
@@ -197,13 +201,15 @@ start without it.
 | File | Tests | Coverage |
 |------|------|---------|
 | `contracts/src/tests.rs` | 31 | Rule priority, default policy, blocklist, owner-only writes (`cargo test`) |
-| `sdk/tests/envelope.test.ts` | 48 | createEnvelope, signEnvelope, verifyEnvelope, validateEnvelope |
-| `sdk/tests/client.test.ts` | 28 | ChiClient — send, checkPermission, waitForAck |
+| `sdk/tests/envelope.test.ts` | 52 | didFromPrivateKey, createEnvelope, signEnvelope, verifyEnvelope, validateEnvelope |
+| `sdk/tests/client.test.ts` | 31 | ChiClient — send, checkPermission, waitForAck |
 | `sdk/tests/preferences.test.ts` | 25 | PreferencesManager — register, get, block/unblock |
 | `sdk/tests/setup.ts` | — | Jest global setup |
 | `router/router-node/tests/consent.test.ts` | 12 | Registry outage, denial, malformed recipient, health claims (`npm test`) |
+| `router/router-node/tests/send.test.ts` | 10 | Sender signature on `/v1/send`, with envelopes from the SDK (`npm test`) |
 
-The router tests drive a real router process against a fake chain RPC and SpacetimeDB.
+The consent tests drive a real router process against a fake chain RPC and SpacetimeDB.
+`scripts/test-spacetime.sh` runs the router against a local engine.
 
 ⚠️ `cargo test` on zero tests prints `test result: ok`. The contract had no tests at all
 until 2026-09-02 and reported success the whole time — check the count, not the colour.

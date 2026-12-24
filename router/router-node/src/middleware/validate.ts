@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
+import { isSenderDid } from './verifySender';
 
 // CHI/1.0 envelope structure
 export interface ChiEnvelope {
@@ -14,7 +15,7 @@ export interface ChiEnvelope {
   payload: unknown;
   created_at: number;    // Unix ms
   reply_to?: string;     // message_id being responded to (spec §9.3)
-  signature?: string;    // optional in v1
+  signature: string;     // checked by verifySender
 }
 
 /**
@@ -63,20 +64,24 @@ export function validateEnvelope(
     'intent', 'payload_type', 'payload',
   ];
   for (const field of required) {
-    if (body[field] === undefined || body[field] === null || body[field] === '') {
+    const value = body[field];
+    const wrongType = field !== 'payload' && typeof value !== 'string';
+    if (value === undefined || value === null || value === '' || wrongType) {
       res.status(400).json({
         error: 'MISSING_FIELD',
-        message: `Required field "${field}" is missing or empty.`,
+        message: `Required field "${field}" is missing, empty or not a string.`,
       });
       return;
     }
   }
 
-  // DID format: must start with "did:"
-  if (typeof body.sender_did !== 'string' || !body.sender_did.startsWith('did:')) {
+  // The sender's DID carries its public key; a recipient's only has to be a DID
+  if (!isSenderDid(body.sender_did)) {
     res.status(400).json({
       error: 'INVALID_DID',
-      message: `sender_did must be a valid DID (e.g. "did:cosmos:abc123...").`,
+      message:
+        'sender_did must be did:chi:<Ed25519 public key as 64 lowercase hex characters>. ' +
+        'See protocol-spec.md §4.2.',
     });
     return;
   }
@@ -171,16 +176,6 @@ export function validateEnvelope(
       });
       return;
     }
-  }
-
-  // Signature: in CHI/1.0, signatures are optional but if present must be
-  // a non-empty string. Full cryptographic verification is deferred to v1.1.
-  if (body.signature !== undefined && typeof body.signature !== 'string') {
-    res.status(400).json({
-      error: 'INVALID_SIGNATURE',
-      message: `signature must be a base64-encoded string.`,
-    });
-    return;
   }
 
   next();

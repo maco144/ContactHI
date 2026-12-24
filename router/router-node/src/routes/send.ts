@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { validateEnvelope, ChiEnvelope } from '../middleware/validate';
+import { verifySender } from '../middleware/verifySender';
 import { checkPermission, getPreferences } from '../services/registry';
 import { checkSender } from '../services/nullcone';
 import { submitMessage, updateAck } from '../services/spacetime';
@@ -8,7 +9,7 @@ import { enforceRateLimit } from '../services/rateLimit';
 
 export const sendRouter = Router();
 
-sendRouter.post('/', validateEnvelope, async (req: Request, res: Response) => {
+sendRouter.post('/', validateEnvelope, verifySender, async (req: Request, res: Response) => {
   const envelope = req.body as ChiEnvelope;
   const {
     message_id,
@@ -23,8 +24,8 @@ sendRouter.post('/', validateEnvelope, async (req: Request, res: Response) => {
   );
 
   // ------------------------------------------------------------------
-  // Step 1-3: Envelope structure and TTL were validated by middleware.
-  //           Signature verification is deferred to CHI/1.1.
+  // Step 1-3: Envelope structure, TTL and sender signature were validated
+  //           by middleware.
   // ------------------------------------------------------------------
 
   // ------------------------------------------------------------------

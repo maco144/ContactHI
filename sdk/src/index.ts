@@ -5,13 +5,14 @@
  *
  * Quick start:
  *
- *   import { ChiClient } from '@contacthi/sdk'
+ *   import { ChiClient, didFromPrivateKey } from '@contacthi/sdk'
  *
+ *   const private_key = process.env.CHI_PRIVATE_KEY!
  *   const client = new ChiClient({
  *     router_url: 'https://router.chi.network',
- *     sender_did: 'did:chi:cosmos1youraddress',
+ *     sender_did: await didFromPrivateKey(private_key),
  *     sender_type: 'AA',
- *     private_key: process.env.CHI_PRIVATE_KEY,
+ *     private_key,
  *   })
  *
  *   const { message_id } = await client.send({
@@ -30,6 +31,7 @@ export { PreferencesManager } from './preferences'
 // Envelope utilities
 export {
   createEnvelope,
+  didFromPrivateKey,
   signEnvelope,
   verifyEnvelope,
   validateEnvelope,
