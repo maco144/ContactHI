@@ -230,7 +230,7 @@ A recipient registers its preferences, or replaces them. The body is the whole r
 }
 ```
 
-Spec §5.2 has all fields and §5.3 how rules match. Answers `200` with `recipient_did` and `created_at`, or:
+Spec §5.2 has all fields and §5.3 how rules match. `sender_type` is what the sender claims: this router does not verify it. Answers `200` with `recipient_did` and `created_at`, or:
 
 | Status | `error` | When |
 |---|---|---|

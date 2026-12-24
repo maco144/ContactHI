@@ -204,8 +204,8 @@ refuses to start without it. Consent has no setting: the router always enforces 
 |------|------|---------|
 | `contracts/src/tests.rs` | 31 | Rule priority, default policy, blocklist, owner-only writes (`cargo test`) |
 | `sdk/tests/envelope.test.ts` | 52 | didFromPrivateKey, createEnvelope, signEnvelope, verifyEnvelope, validateEnvelope |
-| `sdk/tests/client.test.ts` | 31 | ChiClient — send, checkPermission, waitForAck |
-| `sdk/tests/preferences.test.ts` | 9 | signPreferences, PreferencesManager |
+| `sdk/tests/client.test.ts` | 33 | ChiClient — send, checkPermission, waitForAck |
+| `sdk/tests/preferences.test.ts` | 10 | signPreferences, PreferencesManager |
 | `sdk/tests/setup.ts` | — | Jest global setup |
 | `router/router-node/tests/consent.test.ts` | 11 | No record, bad signature, failed lookup, one limit for every spelling, health claims (`npm test`) |
 | `router/router-node/tests/preferences.test.ts` | 11 | Registration (forged, altered, older, malformed) and rule matching (`npm test`) |

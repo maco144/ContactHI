@@ -219,7 +219,7 @@ test('a lookup that fails: 503, nothing stored, and health stops claiming', asyn
 
 test('a rate-limit count that fails: 503, nothing stored', async () => {
   await register({ default_policy: 'block', rules: [{ ...ALLOW_AA.rules[0], rate_limit: { count: 5, period_seconds: 60 } }] });
-  for (const answer of [[500, 'broken'], [200, '[1,"refused"]'], [200, '[0,"x"]'], [200, '[0]']] as Array<[number, string]>) {
+  for (const answer of [[500, 'broken'], [200, '[1,"refused"]'], [200, '[0,"x"]'], [200, '[0,null]'], [200, '[0]']] as Array<[number, string]>) {
     db.broken.count_messages_since = answer;
     await assertUnavailable();
   }

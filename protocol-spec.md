@@ -333,7 +333,7 @@ A rule has:
 | `intent` | yes | An intent class from Section 6.3, or `any`. |
 | `allowed_channels` | yes | At least one of the channels in Section 8.1. |
 | `rate_limit` | no | At most `count` messages from one sender per `period_seconds`; whole numbers from 1. |
-| `time_window` | no | Daily window in UTC. The end is not included. A window whose start is after its end passes midnight. |
+| `time_window` | no | Daily window in UTC. The end is not included. A window whose start is after its end passes midnight. Start and end MUST differ; leave the window out for the whole day. |
 | `blocklist` | no | Sender DIDs that are refused when this rule matches. |
 
 A record is at most 64 KB. A router MUST refuse a record with a field or value it does not know: the recipient would believe in a restriction that is not applied.
@@ -358,6 +358,8 @@ One rule applies, the most specific that matches, whatever the order of the list
 2. exact `sender_type`, `intent` `any`
 3. `sender_type` `any`, exact `intent`
 4. both `any`
+
+`sender_type` is what the sender claims. The reference router does not verify the proof of Section 4.4 yet, so a rule that allows one type allows every sender that claims it.
 
 Of two equally specific rules the first one applies. When no rule matches and `default_policy` is `allow`, the message goes to `agent-inbox`.
 

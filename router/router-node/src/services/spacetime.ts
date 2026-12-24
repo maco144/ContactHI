@@ -235,7 +235,10 @@ export async function countMessagesInWindow(
   const windowStart = Math.floor(Date.now() / periodMs) * periodMs;
 
   // `messages` is private, so the module does the counting.
-  return Number(await callProcedure('count_messages_since', [sender_did, recipient_did, windowStart]));
+  const count = await callProcedure<unknown>('count_messages_since', [sender_did, recipient_did, windowStart]);
+  // Any other answer must not read as "none sent".
+  if (!Number.isSafeInteger(count)) throw new Error('SpacetimeDB count_messages_since: unexpected answer');
+  return count as number;
 }
 
 /**

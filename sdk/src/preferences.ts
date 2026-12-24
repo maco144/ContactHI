@@ -14,7 +14,7 @@ import type {
   PreferenceRecord,
   Preferences,
 } from './types'
-import { ConfigError, RouterError } from './errors'
+import { ConfigError, RouterError, SignatureError } from './errors'
 
 /**
  * Make the signed record for these preferences. A router accepts it within
@@ -51,11 +51,19 @@ export class PreferencesManager {
    * you want to keep. `{ rules: [], default_policy: 'block' }` refuses everyone.
    *
    * @throws ConfigError if private_key is not configured
+   * @throws SignatureError if private_key is not the key in the configured sender_did
    * @throws RouterError if the router refuses the record
    */
   async set(prefs: Preferences): Promise<void> {
     if (!this.private_key) throw new ConfigError('private_key')
-    await this._post('/v1/preferences', await signPreferences(prefs, this.private_key))
+    const record = await signPreferences(prefs, this.private_key)
+    if (this.sender_did && this.sender_did !== record.recipient_did) {
+      throw new SignatureError(
+        'SIGNING_FAILED',
+        `sender_did does not belong to private_key: expected ${record.recipient_did}, got ${this.sender_did}`
+      )
+    }
+    await this._post('/v1/preferences', record)
   }
 
   /**

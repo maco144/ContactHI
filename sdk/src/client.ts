@@ -250,7 +250,8 @@ export class ChiClient {
   private _mapRouterError(status: number, body: string): never {
     // Map router HTTP error codes to typed ReachErrors where possible
     if (status === 403) {
-      if (body.includes('blocklist') || body.includes('BLOCKLISTED')) {
+      // SENDER_BLOCKLISTED is the threat feed; the others are the recipient's own lists.
+      if (/blocklist|BLOCKLISTED|SENDER_GLOBALLY_BLOCKED|SENDER_RULE_BLOCKED/.test(body)) {
         throw new ChiError('SENDER_BLOCKLISTED', body)
       }
       if (body.includes('rate_limit') || body.includes('RATE_LIMIT')) {

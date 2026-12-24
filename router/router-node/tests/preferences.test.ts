@@ -121,7 +121,7 @@ test('a record that does not say exactly what the router enforces: 400', async (
       { rate_limit: { count: 0, period_seconds: 1 } }, { rate_limit: { count: 1, period_seconds: 0 } },
       { rate_limit: { count: 1, period: 'day' } }, { rate_limit: { count: '1', period_seconds: 1 } },
       { rate_limit: null }, { time_window: { ...window, end_hour: 24 } },
-      { time_window: { ...window, start_minute: 60 } }, { time_window: { start: '09:00', end: '17:00' } },
+      { time_window: { ...window, start_minute: 60 } }, { time_window: { ...window, end_hour: 9 } }, { time_window: { start: '09:00', end: '17:00' } },
       { time_window: { ...window, timezone: 'Europe/Berlin' } }, { blocklist: ['*.example.com'] },
       { policy: 'block' },
     ].map((changes) => ({ rules: [rule(changes as any)] })),

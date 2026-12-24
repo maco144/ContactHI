@@ -243,6 +243,13 @@ describe('ChiClient.send()', () => {
     expect(err!.code).toBe('RECIPIENT_NOT_FOUND')
   })
 
+  it.each(['SENDER_GLOBALLY_BLOCKED', 'SENDER_RULE_BLOCKED'])('throws SENDER_BLOCKLISTED on %s', async (reason) => {
+    mockFetch.mockResolvedValue(jsonResponse({ error: 'PERMISSION_DENIED', reason, message_id: 'm' }, 403))
+    await expect(
+      makeClient().send({ to: RECIPIENT_DID, intent: 'inform.notice', content: 'test' })
+    ).rejects.toMatchObject({ code: 'SENDER_BLOCKLISTED' })
+  })
+
   it('throws ChiError RATE_LIMIT_EXCEEDED on 429', async () => {
     mockFetch.mockResolvedValue(jsonResponse({ error: 'RATE_LIMIT_EXCEEDED' }, 429))
     await expect(

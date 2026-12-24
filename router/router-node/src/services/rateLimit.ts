@@ -31,7 +31,5 @@ export async function checkPermissionWithRateLimit(
 
   const { count, period_seconds } = permission.rate_limit;
   const used = await countMessagesInWindow(sender_did, permission.recipient_did, period_seconds);
-  // An answer that is not a number must not read as "none used".
-  if (!Number.isInteger(used)) throw new Error('the message count is not a number');
   return { permission, rate: { allowed: used < count, remaining: Math.max(0, count - used), limit: count } };
 }

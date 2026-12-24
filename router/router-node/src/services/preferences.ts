@@ -22,13 +22,20 @@ export interface RateLimitPolicy {
   period_seconds: number;
 }
 
+/** UTC. The end is not included; a window may pass midnight. */
+interface TimeWindow {
+  start_hour: number;
+  start_minute: number;
+  end_hour: number;
+  end_minute: number;
+}
+
 export interface PreferenceRule {
   sender_type: string; // Entity Identity code or 'any'
   intent: string; // intent class or 'any'
   allowed_channels: string[];
   rate_limit?: RateLimitPolicy;
-  /** UTC. The end is not included; a window may pass midnight. */
-  time_window?: { start_hour: number; start_minute: number; end_hour: number; end_minute: number };
+  time_window?: TimeWindow;
   /** Sender DIDs this rule does not apply to: they are refused. */
   blocklist?: string[];
 }
@@ -64,15 +71,19 @@ const object = (fields: Record<string, Check>): Check => (v) =>
   Object.keys(v).every((key) => Object.keys(fields).includes(key)) &&
   Object.entries(fields).every(([key, check]) => check((v as Record<string, unknown>)[key]));
 
+const isWindow = object({
+  start_hour: integer(0, 23), start_minute: integer(0, 59),
+  end_hour: integer(0, 23), end_minute: integer(0, 59),
+});
+/** Start and end the same: "all day" to some, "never" to others, so refused. */
+const isEmpty = (w: TimeWindow) => w.start_hour === w.end_hour && w.start_minute === w.end_minute;
+
 const isRule = object({
   sender_type: oneOf(VALID_ENTITY_TYPES, 'any'),
   intent: oneOf(VALID_INTENT_CLASSES, 'any'),
   allowed_channels: listOf(oneOf(CHANNELS), 1),
   rate_limit: optional(object({ count: integer(1), period_seconds: integer(1) })),
-  time_window: optional(object({
-    start_hour: integer(0, 23), start_minute: integer(0, 59),
-    end_hour: integer(0, 23), end_minute: integer(0, 59),
-  })),
+  time_window: optional((v) => isWindow(v) && !isEmpty(v as TimeWindow)),
   blocklist: optional(listOf(isSenderDid)),
 });
 
@@ -165,7 +176,7 @@ function findRule(rules: PreferenceRule[], sender_type: string, intentClass: str
   return undefined;
 }
 
-function isWithin(window: NonNullable<PreferenceRule['time_window']>, now: Date): boolean {
+function isWithin(window: TimeWindow, now: Date): boolean {
   const minute = now.getUTCHours() * 60 + now.getUTCMinutes();
   const start = window.start_hour * 60 + window.start_minute;
   const end = window.end_hour * 60 + window.end_minute;

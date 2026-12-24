@@ -34,7 +34,8 @@ preferencesRouter.post('/', async (req: Request, res: Response) => {
 
   try {
     if (!(await putPreferenceRecord(recipient_did, JSON.stringify(record), created_at))) {
-      return refuse(409, 'PREFERENCES_OUTDATED', 'A record that is as new or newer is already stored.');
+      return refuse(409, 'PREFERENCES_OUTDATED', 'A record that is as new or newer is already stored, and stays. ' +
+        'If yours is the latest, check the clocks of your devices and sign it again in a few minutes.');
     }
   } catch (err) {
     console.error('[preferences] SpacetimeDB failed:', err);

@@ -87,6 +87,12 @@ describe('PreferencesManager.set()', () => {
     expect(mockFetch).not.toHaveBeenCalled()
   })
 
+  it('refuses a private_key that is not the key in sender_did, and sends nothing', async () => {
+    const mixed = new PreferencesManager({ router_url: ROUTER_URL, private_key: KEY, sender_did: SENDER })
+    await expect(mixed.set(PREFS)).rejects.toThrow(SignatureError)
+    expect(mockFetch).not.toHaveBeenCalled()
+  })
+
   it('throws RouterError when the router refuses the record', async () => {
     answer(409, { error: 'PREFERENCES_OUTDATED' })
     await expect(manager.set(PREFS)).rejects.toThrow(RouterError)
