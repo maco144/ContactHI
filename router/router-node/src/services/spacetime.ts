@@ -20,6 +20,7 @@
 
 import { config } from '../config';
 import { ChiEnvelope } from '../middleware/validate';
+import type { RateLimitPolicy } from './preferences';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -151,19 +152,31 @@ async function querySql<T>(sql: string): Promise<T[]> {
 // ---------------------------------------------------------------------------
 
 /**
- * Submit a new CHI message to SpacetimeDB.
- * Calls the `submit_message` reducer which also creates the pending ack.
- *
- * Returns false when the message_id was used before: the message must not be
- * delivered, and the ack belongs to the first one.
+ * What became of a submitted message. Only a `stored` one may be delivered.
+ * `duplicate`: the message_id was used before, and the ack belongs to the first
+ * message. `rate_limited`: the sender's limit is used up. Neither stores anything.
  */
-export async function submitMessage(message: ChiEnvelope): Promise<boolean> {
+export type SubmitResult = 'stored' | 'duplicate' | 'rate_limited';
+
+/** The text of a reducer's Err: DUPLICATE_MESSAGE and RATE_LIMITED in the module. */
+const REFUSALS: Record<string, SubmitResult> = {
+  'duplicate message_id': 'duplicate',
+  'rate limit exceeded': 'rate_limited',
+};
+
+/**
+ * Submit a new CHI message to SpacetimeDB, which also creates the pending ack.
+ * The module applies `limit` in the same transaction that stores the message, so
+ * messages sent at the same moment cannot all pass.
+ */
+export async function submitMessage(message: ChiEnvelope, limit?: RateLimitPolicy): Promise<SubmitResult> {
+  const now = Date.now(); // not the sender's created_at: rate limits count by this
   const expiresAt = message.created_at + message.ttl_seconds * 1_000;
 
   // Positional, in the order declared by the reducer in
   // router/spacetimedb-module/src/lib.rs. Keep the two in step.
   try {
-    await callFunction('submit_message', [
+    await callFunction(limit ? 'submit_message_within_limit' : 'submit_message', [
       message.message_id,
       message.sender_did,
       message.sender_type,
@@ -172,17 +185,17 @@ export async function submitMessage(message: ChiEnvelope): Promise<boolean> {
       message.priority ?? 128,
       message.ttl_seconds,
       message.payload_type,
-      Date.now(), // not the sender's created_at: countMessagesInWindow counts by this
+      now,
       expiresAt,
       config.node_id,
       message.reply_to ?? '',
+      ...(limit ? [limit.count, windowStart(limit.period_seconds, now)] : []),
     ]);
-    return true;
+    return 'stored';
   } catch (err) {
-    // 530 is a reducer's Err; the text is DUPLICATE_MESSAGE in the module.
-    if (err instanceof SpacetimeError && err.status === 530 && err.body === 'duplicate message_id') {
-      return false;
-    }
+    // 530 is a reducer's Err.
+    const refusal = err instanceof SpacetimeError && err.status === 530 && REFUSALS[err.body];
+    if (refusal) return refusal;
     throw err;
   }
 }
@@ -217,25 +230,32 @@ export async function getAck(message_id: string): Promise<SpacetimeAck | null> {
 }
 
 /**
- * Count messages this sender has already had accepted for this recipient inside
- * the current fixed rate-limit window.
- *
- * Every accepted message is already a row in `messages`, so that is what counts.
+ * When the rate-limit window that holds `now` began, in Unix milliseconds.
  *
  * Windows are fixed, not rolling: `floor(now / period) * period`. A rolling
  * window would need a per-sender history scan on every send; a fixed window is
  * one indexed count, and the difference only matters at the boundary.
+ */
+function windowStart(periodSeconds: number, now: number): number {
+  const periodMs = periodSeconds * 1_000;
+  return Math.floor(now / periodMs) * periodMs;
+}
+
+/**
+ * Count messages this sender has already had accepted for this recipient inside
+ * the current rate-limit window, for a permission check. A send is counted by
+ * `submitMessage`.
+ *
+ * Every accepted message is already a row in `messages`, so that is what counts.
  */
 export async function countMessagesInWindow(
   sender_did: string,
   recipient_did: string,
   periodSeconds: number
 ): Promise<number> {
-  const periodMs = periodSeconds * 1_000;
-  const windowStart = Math.floor(Date.now() / periodMs) * periodMs;
-
   // `messages` is private, so the module does the counting.
-  const count = await callProcedure<unknown>('count_messages_since', [sender_did, recipient_did, windowStart]);
+  const since = windowStart(periodSeconds, Date.now());
+  const count = await callProcedure<unknown>('count_messages_since', [sender_did, recipient_did, since]);
   // Any other answer must not read as "none sent".
   if (!Number.isSafeInteger(count)) throw new Error('SpacetimeDB count_messages_since: unexpected answer');
   return count as number;

@@ -36,6 +36,12 @@ export class FakeSpacetime {
     res.end(answer);
   });
 
+  /** Messages from one sender to one recipient since `since`. */
+  private count(sender: string, recipient: string, since: number): number {
+    return [...this.messages.values()]
+      .filter((m) => m[1] === sender && m[3] === recipient && m[8] >= since).length;
+  }
+
   private answer(name: string, args: any[]): [number, string] {
     const ok = (value: unknown): [number, string] => [200, JSON.stringify([0, value])];
     switch (name) {
@@ -49,13 +55,12 @@ export class FakeSpacetime {
         this.records.set(did, [json, created_at]);
         return ok(true);
       }
-      case 'count_messages_since': {
-        const [sender, recipient, since] = args;
-        return ok([...this.messages.values()]
-          .filter((m) => m[1] === sender && m[3] === recipient && m[8] >= since).length);
-      }
+      case 'count_messages_since':
+        return ok(this.count(args[0], args[1], args[2]));
       case 'submit_message':
+      case 'submit_message_within_limit':
         if (this.messages.has(args[0])) return [530, 'duplicate message_id'];
+        if (args.length > 12 && this.count(args[1], args[3], args[13]) >= args[12]) return [530, 'rate limit exceeded'];
         this.messages.set(args[0], args);
         return [200, ''];
       case 'write_agent_inbox':

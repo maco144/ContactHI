@@ -69,17 +69,20 @@ async function post(url: string, body: unknown): Promise<{ status: number; body:
 
 let nextId = 0;
 
+async function send(question: { sender_type: string; intent: string; recipient_did: string }, message_id = `m${nextId++}`) {
+  const envelope = {
+    ...question, sender_did: sender, version: '1.0', message_id, payload: 'hi',
+    payload_type: 'text/plain', created_at: Date.now(), ttl_seconds: 300,
+  };
+  return post(`${url}/v1/send`, await signEnvelope(envelope as any, KEY));
+}
+
 /** Ask both endpoints about one recipient. `calls` is what the send asked the database. */
 async function ask(recipient_did: string, changes: { sender_type?: string; intent?: string } = {}) {
   const question = { sender_did: sender, sender_type: 'AA', recipient_did, intent: 'inform.test', ...changes };
   const check = await post(`${url}/v1/check-permission`, question);
   db.calls = [];
-  const envelope = {
-    ...question, version: '1.0', message_id: `m${nextId++}`, payload: 'hi',
-    payload_type: 'text/plain', created_at: Date.now(), ttl_seconds: 300,
-  };
-  const send = await post(`${url}/v1/send`, await signEnvelope(envelope as any, KEY));
-  return { check, send, calls: db.calls };
+  return { check, send: await send(question), calls: db.calls };
 }
 
 async function assertRefused(reason: string, ...question: Parameters<typeof ask>): Promise<void> {
@@ -96,6 +99,9 @@ async function assertUnavailable(): Promise<void> {
   assert.equal(db.messages.size, 0, 'nothing stored');
 }
 
+const allowPerWindow = (count: number, period_seconds = 1_000_000_000): Preferences => ({
+  default_policy: 'block', rules: [{ ...ALLOW_AA.rules[0], rate_limit: { count, period_seconds } }],
+});
 const enforcement = async () =>
   ((await (await fetch(`${url}/v1/health`)).json()) as any).registry.consent_enforcement;
 const register = (prefs: Preferences) =>
@@ -169,10 +175,7 @@ test('a stored record that the recipient did not sign like this: 403', async () 
 });
 
 test('every spelling of one recipient shares one limit and one inbox', async () => {
-  await register({
-    default_policy: 'block',
-    rules: [{ ...ALLOW_AA.rules[0], rate_limit: { count: 3, period_seconds: 1_000_000_000 } }],
-  });
+  await register(allowPerWindow(3));
   const key = reader.slice(8);
   const spellings = [reader, `did:cosmos:hub:${key}`, `${reader}#AA`];
   for (const [used, recipient] of spellings.entries()) {
@@ -184,7 +187,7 @@ test('every spelling of one recipient shares one limit and one inbox', async () 
     const { check, send, calls } = await ask(recipient);
     assert.deepEqual([check.body.allowed, check.body.reason], [false, 'RATE_LIMIT_EXCEEDED'], recipient);
     assert.deepEqual([send.status, send.body.error], [429, 'RATE_LIMIT_EXCEEDED'], recipient);
-    assert.deepEqual(calls, ['get_preferences', 'count_messages_since', 'sql'], 'nothing written');
+    assert.deepEqual(calls, ['get_preferences', 'submit_message_within_limit'], 'not delivered');
   }
   const bare = await post(`${url}/v1/check-permission`,
     { sender_did: sender, sender_type: 'AA', recipient_did: key, intent: 'inform.test' });
@@ -194,11 +197,19 @@ test('every spelling of one recipient shares one limit and one inbox', async () 
 });
 
 test('limit used up by this same message: 409', async () => {
-  await register({ default_policy: 'block', rules: [{ ...ALLOW_AA.rules[0], rate_limit: { count: 1, period_seconds: 1_000_000_000 } }] });
-  await ask(reader);
-  db.broken.sql = [200, JSON.stringify([{ schema: { elements: [{ name: { some: 'message_id' } }] }, rows: [['m']] }])];
-  const { send } = await ask(reader);
-  assert.deepEqual([send.status, send.body.error], [409, 'DUPLICATE_MESSAGE']);
+  await register(allowPerWindow(1));
+  const question = { sender_type: 'AA', intent: 'inform.test', recipient_did: reader };
+  assert.equal((await send(question, 'same')).status, 202);
+  const again = await send(question, 'same');
+  assert.deepEqual([again.status, again.body.error], [409, 'DUPLICATE_MESSAGE']);
+});
+
+test('messages sent at the same moment do not pass the limit together', async () => {
+  await register(allowPerWindow(3));
+  const question = { sender_type: 'AA', intent: 'inform.test', recipient_did: reader };
+  const answers = await Promise.all(Array.from({ length: 10 }, () => send(question)));
+  assert.deepEqual(answers.map((a) => a.status).sort(), [202, 202, 202, ...Array(7).fill(429)]);
+  assert.deepEqual([db.messages.size, db.inbox.length], [3, 3]);
 });
 
 test('a lookup that fails: 503, nothing stored, and health stops claiming', async () => {
@@ -218,10 +229,19 @@ test('a lookup that fails: 503, nothing stored, and health stops claiming', asyn
 });
 
 test('a rate-limit count that fails: 503, nothing stored', async () => {
-  await register({ default_policy: 'block', rules: [{ ...ALLOW_AA.rules[0], rate_limit: { count: 5, period_seconds: 60 } }] });
+  await register(allowPerWindow(5, 60));
   for (const answer of [[500, 'broken'], [200, '[1,"refused"]'], [200, '[0,"x"]'], [200, '[0,null]'], [200, '[0]']] as Array<[number, string]>) {
     db.broken.count_messages_since = answer;
-    await assertUnavailable();
+    const check = await post(`${url}/v1/check-permission`,
+      { sender_did: sender, sender_type: 'AA', recipient_did: reader, intent: 'inform.test' });
+    assert.deepEqual([check.status, check.body.error], [503, 'REGISTRY_UNAVAILABLE']);
+  }
+  // 404: a module without this reducer. The limit must not be dropped instead.
+  for (const answer of [[500, 'broken'], [404, 'no such reducer'], [530, 'another reason']] as Array<[number, string]>) {
+    db.broken.submit_message_within_limit = answer;
+    const { send } = await ask(reader);
+    assert.deepEqual([send.status, send.body.error], [503, 'SPACETIMEDB_UNAVAILABLE']);
+    assert.deepEqual([db.messages.size, db.inbox.length], [0, 0]);
   }
 });
 

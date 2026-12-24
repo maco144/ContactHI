@@ -45,6 +45,7 @@ curl -sf -o /dev/null -X PUT "$DB" -H "authorization: Bearer $OWNER" --data-bina
 
 CALLS=( # every reducer, with well-formed arguments
   'submit_message ["x","did:a","AA","did:b","inform.x",1,300,"text/plain",1,99999999999999,"n",""]'
+  'submit_message_within_limit ["x","did:a","AA","did:b","inform.x",1,300,"text/plain",1,99999999999999,"n","",1,0]'
   'update_ack ["x","read",{"none":[]},{"none":[]}]'
   'cache_preferences ["did:b","[]","block",300]'
   'register_node ["n","http://x"]'
@@ -82,10 +83,10 @@ env PORT="$CHI_PORT" NODE_ENDPOINT_URL="$CHI" NULLCONE_URL=http://127.0.0.1:9 \
 wait_for "$CHI/v1/health"
 for who in sender to reader; do new_key "$TMP/$who.pem"; done
 SENDER=$(key_did "$TMP/sender.pem") TO=$(key_did "$TMP/to.pem") READER=$(key_did "$TMP/reader.pem")
-prefs() { # key file, default_policy, created_at → HTTP code
+prefs() { # key file, default_policy, created_at, rules → HTTP code
   curl -s -o "$TMP/out" -w '%{http_code}' -X POST "$CHI/v1/preferences" -H 'content-type: application/json' \
-    -d "$(sign_envelope "$1" "$(jq -nc --arg did "$(key_did "$1")" --arg policy "$2" --argjson at "$3" \
-      '{action: "preferences.put", recipient_did: $did, created_at: $at, default_policy: $policy, rules: []}')")"
+    -d "$(sign_envelope "$1" "$(jq -nc --arg did "$(key_did "$1")" --arg policy "$2" --argjson at "$3" --argjson rules "${4:-[]}" \
+      '{action: "preferences.put", recipient_did: $did, created_at: $at, default_policy: $policy, rules: $rules}')")"
 }
 send() { # message_id, jq filter applied after signing, recipient, age in ms → HTTP code
   local envelope
@@ -168,6 +169,19 @@ check "ten at once, one accepted" "1 202 9 409" "$(for _ in $(seq 10); do echo "
 check "backdated, accepted" 202 "$(send t4 . "$TO" 240000)"
 check "both counted by arrival" "[0,2]" "$(count_since "$SINCE")"
 check "expired is an error" 530 "$(post "$ROUTER" call/submit_message '["t5","did:a","AA","did:b","inform.x",1,1,"text/plain",1,2,"n",""]')"
+
+echo "== rate limit"
+new_key "$TMP/limited.pem"; LIMITED=$(key_did "$TMP/limited.pem")
+check "at most 3 messages" 200 "$(prefs "$TMP/limited.pem" block "$(date +%s%3N)" '[{"sender_type": "AA", "intent": "inform",
+  "allowed_channels": ["agent-inbox"], "rate_limit": {"count": 3, "period_seconds": 1000000000}}]')"
+check "ten at once, three accepted" "3 202 7 429" "$(for i in $(seq 10); do echo "$(send "l$i" . "$LIMITED")" & done | sort | uniq -c | xargs)"
+post "$OWNER" sql "SELECT message_id FROM messages WHERE recipient_did = '$LIMITED'" >/dev/null
+STORED=$(jq -r '.[0].rows[][0]' "$TMP/out" | sort | xargs)
+check "three stored" 3 "$(wc -w <<<"$STORED")"
+post "$OWNER" sql "SELECT message_id FROM agent_inbox WHERE recipient_did = '$LIMITED'" >/dev/null
+check "the same three delivered" "$STORED" "$(jq -r '.[0].rows[][0]' "$TMP/out" | sort | xargs)"
+check "no ack for the refused" 3 "$(for i in $(seq 10); do curl -s -o /dev/null -w '%{http_code}\n' "$CHI/v1/status/l$i"; done | grep -c 200)"
+check "repeated, limit used up" "409 DUPLICATE_MESSAGE" "$(send "${STORED%% *}" . "$LIMITED") $(jq -r .error "$TMP/sent")"
 
 echo "== table access"
 for t in messages message_threads agent_inbox used_requests preferences preference_cache authorized_routers; do

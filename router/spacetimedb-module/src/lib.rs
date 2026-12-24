@@ -207,6 +207,19 @@ fn require_router(ctx: &ReducerContext) -> Result<(), String> {
 /// router matches on it (`submitMessage` in services/spacetime.ts).
 const DUPLICATE_MESSAGE: &str = "duplicate message_id";
 
+/// The same for `submit_message_within_limit` and a limit that is used up.
+const RATE_LIMITED: &str = "rate limit exceeded";
+
+/// Messages accepted from one sender to one recipient since `since_ms`.
+fn count_sent(ctx: &ReducerContext, sender_did: &str, recipient_did: &str, since_ms: u64) -> u64 {
+    ctx.db
+        .messages()
+        .recipient_did()
+        .filter(recipient_did)
+        .filter(|m| m.sender_did == sender_did && m.created_at >= since_ms)
+        .count() as u64
+}
+
 // ---------------------------------------------------------------------------
 // Reducers
 // ---------------------------------------------------------------------------
@@ -299,6 +312,38 @@ pub fn submit_message(
     }
 
     log::info!("submit_message: accepted message_id={}", message_id);
+    Ok(())
+}
+
+/// `submit_message` for a sender the recipient limits to `max_count` messages
+/// since `since_ms`. Storing and counting are one transaction and the engine runs
+/// those one after another, so messages sent at the same moment cannot all pass.
+#[spacetimedb::reducer]
+pub fn submit_message_within_limit(
+    ctx: &ReducerContext,
+    message_id: String,
+    sender_did: String,
+    sender_type: String,
+    recipient_did: String,
+    intent: String,
+    priority: u8,
+    ttl_seconds: u32,
+    payload_type: String,
+    created_at: u64,
+    expires_at: u64,
+    router_node: String,
+    reply_to: String,
+    max_count: u64,
+    since_ms: u64,
+) -> Result<(), String> {
+    submit_message(
+        ctx, message_id, sender_did.clone(), sender_type, recipient_did.clone(), intent, priority,
+        ttl_seconds, payload_type, created_at, expires_at, router_node, reply_to,
+    )?;
+    // The count includes this message. An `Err` undoes everything stored above.
+    if count_sent(ctx, &sender_did, &recipient_did, since_ms) > max_count {
+        return Err(RATE_LIMITED.to_string());
+    }
     Ok(())
 }
 
@@ -560,7 +605,7 @@ pub fn expire_messages(ctx: &ReducerContext) -> Result<(), String> {
 // ---------------------------------------------------------------------------
 
 /// Count messages accepted from one sender to one recipient since `since_ms`.
-/// Lets a router apply a rate limit without read access to `messages`.
+/// Lets a router answer a permission check without read access to `messages`.
 #[spacetimedb::procedure]
 pub fn count_messages_since(
     ctx: &mut ProcedureContext,
@@ -570,14 +615,7 @@ pub fn count_messages_since(
 ) -> Result<u64, String> {
     ctx.try_with_tx(|tx| {
         require_router(tx)?;
-        let sent = tx
-            .db
-            .messages()
-            .recipient_did()
-            .filter(&recipient_did)
-            .filter(|m| m.sender_did == sender_did && m.created_at >= since_ms)
-            .count();
-        Ok(sent as u64)
+        Ok(count_sent(tx, &sender_did, &recipient_did, since_ms))
     })
 }
 

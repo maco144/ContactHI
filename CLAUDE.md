@@ -87,7 +87,7 @@ npm run lint           # eslint
   the `preferences` table. The router runs `isSignedBy()` on **every read** and applies the rules
   itself. Say "router-enforced"; nothing is on-chain
 - Everything else refuses: no record or a bad signature is 403, a failed lookup or a failed
-  rate-limit count is 503 `REGISTRY_UNAVAILABLE`. There is no switch to turn this off
+  rate-limit count is 503. There is no switch to turn this off
 - `put_preferences` replaces a record only with a strictly newer `created_at`, so an old record
   cannot be replayed
 - Records with unknown fields are refused: a misspelled restriction must not be ignored
@@ -149,13 +149,14 @@ npm run lint           # eslint
   `spacetime publish` and keep the rows. Never pass `--delete-data`.
 
 ### Rate Limits
-`PreferenceRule.rate_limit` is part of the signed record. `services/rateLimit.ts` counts against the
-SpacetimeDB `messages` table (through the `count_messages_since` procedure, since the table is
-private). `/v1/send` and `/v1/check-permission` share one code path
-(`checkPermissionWithRateLimit`) so they cannot disagree. The check runs **before** the message is
-recorded, so a refusal does not consume the sender's own allowance. It counts by the time the router
-accepted the message, never by the sender's `created_at`. When the count fails, the message is
-refused with 503.
+`PreferenceRule.rate_limit` is part of the signed record. For `/v1/send` the module counts in the
+transaction that stores the message (`submit_message_within_limit`), so messages sent at the same
+moment cannot all pass; never count first and store later. A refusal rolls back, so it does not
+consume the sender's own allowance. Messages without a limit use `submit_message`.
+`/v1/check-permission` counts through `count_messages_since` (`services/rateLimit.ts`). Both use
+`count_sent` in `lib.rs` and `windowStart()` in `spacetime.ts`, so they cannot disagree. The count goes
+by the time the router accepted the message, never by the sender's `created_at`. When it fails, the
+answer is 503.
 
 ### Delivery Channel Ordering
 Router tries channels in the order declared in the recipient's preference rules. First success wins. When `default_policy: allow` decides, the channel is `agent-inbox` (SpacetimeDB write).
@@ -319,7 +320,7 @@ Exit 1 on any FAIL. `created_at` is Unix **milliseconds** — an ISO string is a
 - `scripts/test-spacetime.sh` runs the module and the router against a throwaway local
   engine: caller checks on every reducer and procedure, table access, send → status → inbox. Run it when you
   change either side; a new reducer or procedure must be added to its `CALLS` or `PROCEDURES` list or it fails
-- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 55 tests):
+- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 56 tests):
   `consent.test.ts` runs a real router process against a fake SpacetimeDB (`fakeSpacetime.ts`);
   `preferences.test.ts` checks registration and the meaning of every rule;
   `send.test.ts` checks sender signatures on `/v1/send` with envelopes from the SDK;
