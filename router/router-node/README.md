@@ -86,6 +86,7 @@ services:
       SPACETIMEDB_DB: contacthi
       SPACETIMEDB_TOKEN: ${SPACETIMEDB_TOKEN}
       NULLCONE_URL: https://nullcone.example.com
+      # TRUSTED_PROXIES: 172.18.0.1   # your reverse proxy, as the container sees it
 ```
 
 ## API Reference

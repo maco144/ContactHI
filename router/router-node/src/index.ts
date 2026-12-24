@@ -10,11 +10,12 @@ import { registerNode, startHeartbeat, startExpirySweep } from './services/space
 
 const app = express();
 
+// Global rate limit: 200 req/min per IP. Before the body parser, so that
+// requests with an invalid body count too.
+installRateLimit(app);
+
 // Parse JSON bodies up to 1 MB
 app.use(express.json({ limit: '1mb' }));
-
-// Global rate limit: 200 req/min per IP
-installRateLimit(app);
 
 // Routes
 app.use('/v1/health', healthRouter);
