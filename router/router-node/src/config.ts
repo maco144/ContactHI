@@ -1,5 +1,8 @@
 export const config = {
   port: process.env.PORT || 3001,
+  // Proxies whose X-Forwarded-For is believed: comma-separated addresses or CIDR
+  // ranges, or `loopback`. Anyone else is counted by their own address.
+  trusted_proxies: process.env.TRUSTED_PROXIES || 'loopback',
   node_id: process.env.NODE_ID || 'contacthi-node-local',
   cosmos_rpc: process.env.COSMOS_RPC || 'https://rpc.cosmos.directory/cosmoshub',
   registry_contract: process.env.REGISTRY_CONTRACT || '',
