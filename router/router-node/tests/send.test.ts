@@ -1,0 +1,153 @@
+/**
+ * POST /v1/send accepts an envelope only when the sender signed it. Envelopes
+ * come from the real SDK, so these tests also hold the two canonical JSON
+ * implementations together. SpacetimeDB is a local stub that records calls.
+ */
+import { after, before, beforeEach, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer, Server } from 'node:http';
+import { AddressInfo } from 'node:net';
+import express from 'express';
+import { ChiClient, createEnvelope, didFromPrivateKey, signEnvelope } from '../../../sdk/src';
+
+const KEY = 'a'.repeat(64); // test keys, used nowhere else
+const OTHER_KEY = 'b'.repeat(64);
+const RECIPIENT = 'did:chi:cosmos1recipient';
+
+let router: Server, database: Server, url: string;
+let calls: string[] = [];
+
+const listen = (server: Server) =>
+  new Promise<string>((resolve) =>
+    server.listen(0, '127.0.0.1', () =>
+      resolve(`http://127.0.0.1:${(server.address() as AddressInfo).port}`)
+    )
+  );
+
+before(async () => {
+  database = createServer((req, res) => {
+    calls.push(req.url!.split('/').pop()!);
+    res.end();
+  });
+  process.env.SPACETIMEDB_URL = await listen(database);
+  process.env.REGISTRY_CONTRACT = '';
+  delete process.env.NULLCONE_URL;
+
+  // Loaded here because config reads the environment on import.
+  const { sendRouter } = await import('../src/routes/send');
+  const { checkPermissionRouter } = await import('../src/routes/checkPermission');
+  const app = express();
+  app.use(express.json({ limit: '1mb' }));
+  app.use('/v1/send', sendRouter);
+  app.use('/v1/check-permission', checkPermissionRouter);
+  router = createServer(app);
+  url = await listen(router);
+});
+after(() => {
+  router.close();
+  database.close();
+});
+beforeEach(() => {
+  calls = [];
+});
+
+async function signed(content: unknown = 'hi') {
+  const envelope = createEnvelope({
+    sender_did: await didFromPrivateKey(KEY),
+    sender_type: 'AA',
+    recipient_did: RECIPIENT,
+    intent: 'inform.test',
+    content,
+  });
+  return signEnvelope(envelope, KEY);
+}
+
+async function post(path: string, body: unknown) {
+  const res = await fetch(url + path, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: typeof body === 'string' ? body : JSON.stringify(body),
+  });
+  return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+}
+
+async function refused(body: unknown, error = 'SIGNATURE_INVALID') {
+  const res = await post('/v1/send', body);
+  assert.deepEqual([res.status, res.body.error], [400, error]);
+  assert.deepEqual(calls, [], 'nothing may be recorded');
+}
+
+test('ChiClient.send() is accepted', async () => {
+  const client = new ChiClient({
+    router_url: url,
+    sender_did: await didFromPrivateKey(KEY),
+    sender_type: 'AA',
+    private_key: KEY,
+  });
+  const { status } = await client.send({ to: RECIPIENT, intent: 'inform.test', content: 'hi' });
+  assert.equal(status, 'delivered');
+  assert.deepEqual(calls, ['submit_message', 'write_agent_inbox', 'update_ack']);
+});
+
+test('valid signature: 202, whatever the payload holds', async () => {
+  const payloads = [
+    'Grüße 🚚 "quoted"\n\u2028',
+    { b: [3, { z: 1, a: null }], a: { '10': 1, '9': 2, é: true }, n: 1.5e-9 },
+    { at: new Date(), skipped: undefined },
+    JSON.parse('{"__proto__": {"x": 1}}'),
+  ];
+  for (const payload of payloads) {
+    assert.equal((await post('/v1/send', await signed(payload))).status, 202);
+  }
+});
+
+test('key order on the wire does not matter', async () => {
+  const reversed = Object.fromEntries(Object.entries(await signed()).reverse());
+  assert.equal((await post('/v1/send', reversed)).status, 202);
+});
+
+test('missing signature: 400', async () => {
+  const { signature: _, ...unsigned } = await signed();
+  await refused(unsigned);
+});
+
+test('wrong signature: 400', async () => {
+  const envelope = await signed();
+  const other = await signEnvelope(
+    { ...envelope, sender_did: await didFromPrivateKey(OTHER_KEY) },
+    OTHER_KEY
+  );
+  const wrong = [
+    other.signature, 'ff'.repeat(64), envelope.signature!.slice(2), `0x${envelope.signature}`,
+    envelope.signature!.toUpperCase(), 'not hex', '', null, 1, [envelope.signature],
+  ];
+  for (const signature of wrong) await refused({ ...envelope, signature });
+  await refused({ ...envelope, sender_did: other.sender_did });
+});
+
+test('any altered or added field: 400', async () => {
+  const envelope = await signed({ text: 'hi' });
+  const changes: Record<string, unknown> = {
+    message_id: 'other', sender_type: 'US', recipient_did: 'did:chi:other', intent: 'inform.other',
+    priority: 200, ttl_seconds: 60, payload_type: 'text/plain', payload: { text: 'ho' },
+    created_at: envelope.created_at - 1, reply_to: 'x', extension: true,
+  };
+  for (const [field, value] of Object.entries(changes)) await refused({ ...envelope, [field]: value });
+  await refused(JSON.stringify(envelope).replace('{"text"', '{"__proto__":{"a":1},"text"'));
+});
+
+test('payload nested too deeply to serialize: 400', async () => {
+  const deep = '['.repeat(200_000) + ']'.repeat(200_000);
+  await refused(JSON.stringify(await signed('DEEP')).replace('"DEEP"', deep));
+});
+
+test('sender_did that is not a public key: 400 on send and check-permission', async () => {
+  const envelope = await signed();
+  const did = envelope.sender_did;
+  for (const sender_did of ['did:chi:cosmos1sender', did.toUpperCase(), `${did}#AA`, `${did}\n`, 1]) {
+    await refused({ ...envelope, sender_did }, 'INVALID_DID');
+    const res = await post('/v1/check-permission', { ...envelope, sender_did });
+    assert.deepEqual([res.status, res.body.error], [400, 'INVALID_DID']);
+  }
+  assert.equal((await post('/v1/check-permission', envelope)).body.allowed, true);
+});

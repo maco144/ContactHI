@@ -78,11 +78,12 @@ export class ChiClient {
    * Send a REACH message to a recipient.
    *
    * - Builds a CHI/1.0 envelope
-   * - Signs it with the configured private key (if provided)
+   * - Signs it with the configured private key
    * - POSTs it to the router's /v1/send endpoint
    *
    * @returns message_id and initial status from the router
-   * @throws ConfigError if sender_did is not configured
+   * @throws ConfigError if sender_did or private_key is not configured
+   * @throws SignatureError if private_key is not the key in sender_did
    * @throws RouterError if the router returns a non-2xx response
    */
   async send(params: {
@@ -97,12 +98,13 @@ export class ChiClient {
   }): Promise<{ message_id: string; status: MessageStatus }> {
     const sender_did = this._requireSenderDID()
     const sender_type = this.config.sender_type ?? 'US'
+    if (!this.config.private_key) throw new ConfigError('private_key')
 
     const recipient_did = params.to.startsWith('did:')
       ? params.to
       : createDID(params.to)
 
-    let envelope = createEnvelope({
+    const unsigned = createEnvelope({
       sender_did,
       sender_type,
       recipient_did,
@@ -114,9 +116,7 @@ export class ChiClient {
       reply_to: params.reply_to,
     })
 
-    if (this.config.private_key) {
-      envelope = await signEnvelope(envelope, this.config.private_key)
-    }
+    const envelope = await signEnvelope(unsigned, this.config.private_key)
 
     // protocol-spec.md §11: POST /v1/send, body IS the envelope — not wrapped.
     const res = await fetch(`${this.base_url}/v1/send`, {
@@ -262,11 +262,11 @@ export class ChiClient {
     if (status === 404) {
       throw new ChiError('RECIPIENT_NOT_FOUND', `Recipient not found: ${body}`)
     }
-    if (status === 400) {
-      throw new ChiError('INVALID_ENVELOPE', body)
-    }
     if (status === 401 || body.includes('SIGNATURE_INVALID')) {
       throw new ChiError('SIGNATURE_INVALID', body)
+    }
+    if (status === 400) {
+      throw new ChiError('INVALID_ENVELOPE', body)
     }
     throw new RouterError(status, body)
   }

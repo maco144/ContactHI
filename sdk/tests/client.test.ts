@@ -7,7 +7,7 @@
 
 import { ChiClient } from '../src/client'
 import type { DeliveryAck, PermissionResult } from '../src/types'
-import { RouterError, ConfigError, TimeoutError, ChiError } from '../src/errors'
+import { RouterError, ConfigError, TimeoutError, ChiError, SignatureError } from '../src/errors'
 
 // ---------------------------------------------------------------------------
 // Mocks
@@ -35,7 +35,8 @@ global.fetch = mockFetch as unknown as typeof fetch
 // ---------------------------------------------------------------------------
 
 const ROUTER_URL = 'https://router.chi.test'
-const SENDER_DID = 'did:chi:cosmos1sender0000000000000000000000000'
+/** The DID of TEST_PRIVATE_KEY */
+const SENDER_DID = 'did:chi:e734ea6c2b6257de72355e472aa05a4c487e6b463c029ed306df2f01b5636b58'
 const RECIPIENT_DID = 'did:chi:cosmos1recipient000000000000000000000'
 const TEST_PRIVATE_KEY = 'a'.repeat(64) // 32 bytes
 
@@ -150,16 +151,27 @@ describe('ChiClient.send()', () => {
     expect(body.signature.length).toBe(128)
   })
 
-  it('does not attach signature when no private_key is configured', async () => {
-    mockFetch.mockResolvedValue(
-      jsonResponse({ message_id: 'msg-unsigned', status: 'pending', router_timestamp: new Date().toISOString() })
-    )
+  it('refuses to send without a private_key', async () => {
     const client = makeClient({ private_key: undefined })
+    await expect(
+      client.send({ to: RECIPIENT_DID, intent: 'inform.notice', content: 'Unsigned' })
+    ).rejects.toThrow(ConfigError)
+    expect(mockFetch).not.toHaveBeenCalled()
+  })
 
-    await client.send({ to: RECIPIENT_DID, intent: 'inform.notice', content: 'Unsigned' })
+  it('refuses to send when private_key is not the key in sender_did', async () => {
+    const client = makeClient({ private_key: 'b'.repeat(64) })
+    await expect(
+      client.send({ to: RECIPIENT_DID, intent: 'inform.notice', content: 'Other key' })
+    ).rejects.toThrow(SignatureError)
+    expect(mockFetch).not.toHaveBeenCalled()
+  })
 
-    const body = JSON.parse(mockFetch.mock.calls[0][1].body)
-    expect(body.signature).toBeUndefined()
+  it('throws ChiError SIGNATURE_INVALID when the router refuses the signature', async () => {
+    mockFetch.mockResolvedValue(jsonResponse({ error: 'SIGNATURE_INVALID' }, 400))
+    await expect(
+      makeClient().send({ to: RECIPIENT_DID, intent: 'inform.notice', content: 'test' })
+    ).rejects.toMatchObject({ code: 'SIGNATURE_INVALID' })
   })
 
   it('accepts a raw Cosmos address (non-DID) as recipient', async () => {

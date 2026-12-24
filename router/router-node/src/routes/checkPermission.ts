@@ -1,4 +1,5 @@
 import { Router, Request, Response } from 'express';
+import { isSenderDid } from '../middleware/verifySender';
 import { checkPermissionWithRateLimit } from '../services/rateLimit';
 
 export const checkPermissionRouter = Router();
@@ -30,6 +31,14 @@ checkPermissionRouter.post('/', async (req: Request, res: Response) => {
     return res.status(400).json({
       error: 'MISSING_FIELD',
       message: `Required field(s) missing: ${missing.join(', ')}.`,
+    });
+  }
+
+  // `/v1/send` refuses this sender, so do not answer that it may send.
+  if (!isSenderDid(sender_did)) {
+    return res.status(400).json({
+      error: 'INVALID_DID',
+      message: 'sender_did must be did:chi:<Ed25519 public key as 64 lowercase hex characters>.',
     });
   }
 

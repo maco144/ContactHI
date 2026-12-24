@@ -8,6 +8,7 @@ import './setup'
 import { getPublicKey } from '@noble/ed25519'
 import {
   createEnvelope,
+  didFromPrivateKey,
   signEnvelope,
   verifyEnvelope,
   validateEnvelope,
@@ -25,7 +26,8 @@ import { InvalidEnvelopeError, SignatureError } from '../src/errors'
 /** A known 32-byte private key (DO NOT use in production) */
 const TEST_PRIVATE_KEY = 'a'.repeat(64) // 32 bytes of 0xaa...
 
-const SENDER_DID = 'did:chi:cosmos1sender0000000000000000000000000'
+/** The DID of TEST_PRIVATE_KEY */
+const SENDER_DID = 'did:chi:e734ea6c2b6257de72355e472aa05a4c487e6b463c029ed306df2f01b5636b58'
 const RECIPIENT_DID = 'did:chi:cosmos1recipient000000000000000000000'
 
 function makeBaseParams() {
@@ -214,10 +216,30 @@ describe('signEnvelope', () => {
     await expect(signEnvelope(env, 'not-hex!!!')).rejects.toThrow(SignatureError)
   })
 
+  it('throws SignatureError when private_key is not the key in sender_did', async () => {
+    const env = createEnvelope(makeBaseParams())
+    await expect(signEnvelope(env, 'b'.repeat(64))).rejects.toThrow(SignatureError)
+  })
+
   it('throws SignatureError when private_key is the wrong length', async () => {
     const env = createEnvelope(makeBaseParams())
     // 16 bytes = 32 hex chars, not 64
     await expect(signEnvelope(env, 'aa'.repeat(16))).rejects.toThrow(SignatureError)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// didFromPrivateKey
+// ---------------------------------------------------------------------------
+
+describe('didFromPrivateKey', () => {
+  it('returns did:chi:<public key>, the same for any spelling of the key', async () => {
+    expect(await didFromPrivateKey(TEST_PRIVATE_KEY)).toBe(SENDER_DID)
+    expect(await didFromPrivateKey(`0x${TEST_PRIVATE_KEY.toUpperCase()}`)).toBe(SENDER_DID)
+  })
+
+  it('throws SignatureError on a mistyped key', async () => {
+    await expect(didFromPrivateKey('ag'.repeat(32))).rejects.toThrow(SignatureError)
   })
 })
 
@@ -266,11 +288,11 @@ describe('verifyEnvelope', () => {
     expect(result).toBe(false)
   })
 
-  it('returns false when no public_key is provided', async () => {
-    const env = createEnvelope(makeBaseParams())
-    const signed = await signEnvelope(env, TEST_PRIVATE_KEY)
-    const result = await verifyEnvelope(signed)
-    expect(result).toBe(false)
+  it('checks against the key in sender_did when no public_key is provided', async () => {
+    const { signed } = await signedPair()
+    expect(await verifyEnvelope(signed)).toBe(true)
+    expect(await verifyEnvelope({ ...signed, payload: 'Changed' })).toBe(false)
+    expect(await verifyEnvelope({ ...signed, sender_did: RECIPIENT_DID })).toBe(false)
   })
 
   it('returns false when public_key is not valid hex', async () => {
