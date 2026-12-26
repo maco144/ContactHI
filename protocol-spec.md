@@ -53,7 +53,7 @@ This inverts the incumbent model. Under CHI/1.0:
 1. A human signs and registers a preference record, declaring which types of senders may contact them, through which channels, at what frequency, and during which time windows.
 2. Before a router delivers any message, it checks the recipient's record: the signature first, then the rules.
 3. If no valid record exists for a recipient, the message is refused. Opt-in, not opt-out.
-4. Senders prove their type via zero-knowledge proofs using the Entity Identity system, so humans know what kind of entity is contacting them without the sender revealing its identity.
+4. Planned: senders prove their type via zero-knowledge proofs using the Entity Identity system (Section 4.4), so humans know what kind of entity is contacting them without the sender revealing its identity.
 
 This design means that checking preferences is not a feature — it is the protocol's security boundary.
 
@@ -89,7 +89,7 @@ This specification does not define:
 
 **Preference Registry**: The signed preference records that routers store in SpacetimeDB. Routers enforce them; nothing is stored or enforced on-chain.
 
-**Entity Identity**: The ZK-based entity type verification system used by ContactHI to prove sender type without revealing sender identity. See [Entity Identity specification](https://github.com/maco144/entity-identity).
+**Entity Identity**: The ZK-based entity type verification system that ContactHI plans to use to prove sender type without revealing sender identity. See [Entity Identity specification](https://github.com/maco144/entity-identity).
 
 **DID**: Decentralized Identifier. A W3C standard for globally unique, cryptographically verifiable identifiers.
 
@@ -120,7 +120,7 @@ CHI/1.0 defines three separable layers. Each layer can evolve independently. Imp
 │  LAYER 2 — ROUTING                                      │
 │  Federated Router Network                               │
 │  - Envelope validation                                  │
-│  - ZK proof verification                                │
+│  - ZK proof verification (planned)                      │
 │  - Preference record: signature and rules               │
 │  - Nullcone threat check                                │
 │  - Channel selection and delivery                       │
@@ -131,7 +131,7 @@ CHI/1.0 defines three separable layers. Each layer can evolve independently. Imp
 │  LAYER 1 — IDENTITY + PREFERENCES                       │
 │  - DIDs that contain an Ed25519 public key              │
 │  - Preference records signed by the recipient           │
-│  - Entity Identity ZK verification                      │
+│  - Entity Identity ZK verification (planned)            │
 └─────────────────────────────────────────────────────────┘
 ```
 
@@ -152,7 +152,7 @@ Agent POSTs to Router Node /v1/send
 Router validates envelope signature
         │
         ▼
-Router verifies Entity Identity ZK proof
+(planned) Router verifies Entity Identity ZK proof
         │
         ▼
 Router reads the recipient's preference record, checks its
@@ -253,9 +253,11 @@ ContactHI uses the Entity Identity type system. The full type registry is define
 
 The wildcard `any` may be used in preference rules to match any sender type. They are written verbatim (`"AA"`, `"US"`) in rules and in the `sender_type` envelope field.
 
-### 4.4 ZK Proof of Sender Type
+### 4.4 ZK Proof of Sender Type (planned)
 
-Every CHI envelope includes a zero-knowledge proof that:
+**Status: designed, not built.** No SDK makes this proof and no router checks it. Until then `sender_type` is only what the sender claims, and recipients should treat it that way.
+
+In the design, every CHI envelope includes a zero-knowledge proof that:
 
 1. The sender possesses a valid Entity Identity attestation for the claimed type code.
 2. The sender's DID key signed the attestation.
@@ -267,7 +269,7 @@ The proof does NOT reveal:
 
 The proof format is a Groth16 zero-knowledge proof using the Entity Identity circuit. Proof size is approximately 200 bytes. Verification time at the router is approximately 10ms.
 
-Router nodes MUST verify the ZK proof before reading the recipient's preferences. A message with an invalid proof MUST be rejected with `SENDER_PROOF_INVALID`.
+Once this is in use, router nodes MUST verify the ZK proof before reading the recipient's preferences. A message with an invalid proof MUST be rejected with `SENDER_PROOF_INVALID`.
 
 ### 4.5 Moving from a Cosmos address
 
@@ -517,7 +519,7 @@ In order, a router node MUST:
 1. **Validate envelope structure**: Verify all required fields are present and correctly typed.
 2. **Check envelope size**: Reject oversized envelopes with HTTP 413.
 3. **Verify sender signature**: Verify the Ed25519 signature in `signature` against the canonical serialization, with the public key in `sender_did`. Reject with `SIGNATURE_INVALID` if it is missing or invalid.
-4. **Verify ZK proof**: Verify `sender.proof` using the Entity Identity verifier contract (or local verifier). Reject with `SENDER_PROOF_INVALID` if invalid.
+4. **Verify ZK proof** (planned, Section 4.4; skip it until then): Verify `sender.proof` using the Entity Identity verifier contract (or local verifier). Reject with `SENDER_PROOF_INVALID` if invalid.
 5. **Check TTL**: If `created_at + ttl < now`, discard with `TTL_EXPIRED`.
 6. **Read the recipient's preferences**: Look up the record of the canonical recipient DID (Section 4.1) and verify its signature. Without a valid record, refuse.
 7. **Apply the rules** (Section 5.3): If they do not allow the message, return `PERMISSION_DENIED`.
@@ -873,7 +875,7 @@ All error codes are returned as strings in the `error` field of error responses.
 | `PERMISSION_DENIED` | 403 | The recipient's preferences do not allow this message. `reason` says why (Section 5.3). |
 | `PREFERENCES_INVALID` | 400 | A preference record is malformed, too large, or has a field the router does not know. |
 | `PREFERENCES_OUTDATED` | 409 | The stored preference record is as new or newer. |
-| `SENDER_PROOF_INVALID` | 400 | The ZK proof in `sender.proof` failed verification. The sender cannot prove their claimed entity type. |
+| `SENDER_PROOF_INVALID` | 400 | Planned (Section 4.4). The ZK proof in `sender.proof` failed verification. The sender cannot prove their claimed entity type. |
 | `SENDER_BLOCKLISTED` | 403 | The sender's DID or IP appears in the Nullcone threat feed. |
 | `RATE_LIMIT_EXCEEDED` | 429 | The sender has exceeded the rate limit configured by the recipient for this rule. Includes `retry_after` field. |
 | `TTL_EXPIRED` | 400 | The message TTL elapsed before delivery was possible. |
@@ -901,9 +903,9 @@ Every CHI envelope is signed by the sender's DID key using Ed25519. Routers MUST
 
 Sender API keys (used for router authentication) are separate from DID keys (used for envelope signing). Compromise of a sender API key does not compromise envelope signing.
 
-### 11.2 Zero-Knowledge Sender Privacy
+### 11.2 Zero-Knowledge Sender Privacy (planned)
 
-The ZK proof in `sender.proof` allows the human recipient to know the sender's entity type (e.g., `AA` for Autonomous Agent) without learning the sender's actual identity or DID. This provides a trust primitive without sacrificing sender privacy.
+Not in use yet (Section 4.4): today a recipient sees the sender's DID and the type it claims. In the design, the ZK proof in `sender.proof` allows the human recipient to know the sender's entity type (e.g., `AA` for Autonomous Agent) without learning the sender's actual identity or DID. This provides a trust primitive without sacrificing sender privacy.
 
 The router learns the sender's DID (because the sender authenticated to the router), but the router does not share this with the recipient. The recipient sees only the type code and pseudonymous commitment from the ZK proof.
 
@@ -1035,7 +1037,7 @@ The following reference implementations are planned:
 ### TypeScript SDK (Open Source)
 
 - Envelope construction and signing
-- ZK proof generation via Entity Identity
+- ZK proof generation via Entity Identity (planned)
 - Router client (submit, status, subscribe)
 - Signed preferences (sign, register)
 
@@ -1073,7 +1075,7 @@ The following reference implementations are planned:
 
 2. Agent submits to router node.
 
-3. Router verifies signature and ZK proof (AA type confirmed).
+3. Router verifies the signature. The type, AA, is what the sender claims.
 
 4. Router reads the preference record of "did:chi:5d3c1a09..." and verifies
    that this recipient signed it. Then it applies the rules:

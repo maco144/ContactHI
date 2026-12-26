@@ -50,7 +50,6 @@
     .waitlist-form button { background: var(--green); color: #000; border: none; font-family: inherit; font-size: 0.8rem; font-weight: 700; padding: 0.65rem 1.2rem; border-radius: 2px; cursor: pointer; white-space: nowrap; transition: opacity 0.15s; }
     .waitlist-form button:hover { opacity: 0.85; }
     .form-note { color: var(--muted); font-size: 0.72rem; text-align: center; }
-    #form-success { display: none; color: var(--green); font-size: 0.85rem; text-align: center; padding: 0.75rem; border: 1px solid var(--green); border-radius: 2px; max-width: 420px; margin: 0 auto; }
 
     /* PROBLEM SECTION */
     .section { max-width: 860px; margin: 0 auto; padding: 3rem 2rem; }
@@ -104,6 +103,7 @@
       .compare { grid-template-columns: 1fr; }
       .waitlist-form { flex-direction: column; }
     }
+    @media (max-width: 480px) { nav { flex-wrap: wrap; gap: 0.6rem; } .nav-right, .nav-links { flex-wrap: wrap; gap: 0.9rem; } }
   </style>
 </head>
 <body>
@@ -118,7 +118,7 @@
 </nav>
 
 <div class="hero" id="waitlist">
-  <div class="status-pill"><div class="dot"></div> Early Access — Q3 2026</div>
+  <div class="status-pill"><div class="dot"></div> For developers today</div>
   <h1>
     <span class="line1">You control who<br/>can reach you.</span>
   </h1>
@@ -126,12 +126,14 @@
     AI agents are entering production. They will contact you — unless you set the rules first.
     ContactHI lets you declare who may reach you, signed with your own key, before any agent sends anything.
   </p>
-  <form class="waitlist-form" id="waitlistForm" onsubmit="handleSubmit(event)">
-    <input type="email" placeholder="your@email.com" required id="emailInput" />
+  <form class="waitlist-form" onsubmit="handleSubmit(event)">
+    <input type="email" name="reach" placeholder="your@email.com" aria-label="Your email" autocomplete="email" maxlength="200" required />
+    <input name="website" tabindex="-1" autocomplete="off" aria-hidden="true" style="display:none" />
     <button type="submit">Get Early Access</button>
   </form>
-  <div id="form-success">✓ You're on the list. We'll reach out before anyone else can.</div>
-  <p class="form-note">No spam. We use ContactHI to contact you — obviously.</p>
+  <p class="form-note" role="status"></p>
+  <p class="form-note">We keep your address to write to you about ContactHI, and for nothing else. Reply to any mail to have it deleted.<br/>
+    Developers can start now: <a href="https://chi.codes" style="color:var(--green)">chi.codes</a></p>
 </div>
 
 <div class="section">
@@ -144,10 +146,6 @@
     <div class="timeline-item bad">
       <div class="tl-label">Q1 2026</div>
       <div class="tl-text">Twilio launches "Agent-to-Human" — <strong>opt-out</strong>. The operator still sets the rules. The human still tries to block after the fact.</div>
-    </div>
-    <div class="timeline-item bad">
-      <div class="tl-label">EU AI ACT — AUG 2026</div>
-      <div class="tl-text">Enterprises running AI agents in Europe need auditable records of agent-to-human contact. <strong>No platform provides this.</strong></div>
     </div>
     <div class="timeline-item good">
       <div class="tl-label">CHI/1.0</div>
@@ -184,15 +182,15 @@
 
 <div class="section">
   <h2>// YOUR PREFERENCE PROFILE</h2>
-  <p style="margin-bottom:1rem; opacity:0.7;">A preview of what your profile will look like:</p>
+  <p style="margin-bottom:1rem; opacity:0.7;">What a profile can say today. Messages arrive in an agent inbox; push, SMS and email are planned:</p>
   <div class="pref-preview">
-    <div class="label">// did:chi:human:your-address — preference profile</div>
+    <div class="label">// did:chi:&lt;your public key&gt; — preference profile</div>
     <div class="pref-row"><span class="pref-key">default_policy</span><span class="pref-val block">BLOCK</span></div>
-    <div class="pref-row"><span class="pref-key">autonomous_agents → INFORM</span><span class="pref-val">push_notification, max 20/day, 8am–10pm</span></div>
-    <div class="pref-row"><span class="pref-key">autonomous_agents → AUTHORIZE</span><span class="pref-val warn">push or SMS only, max 5/day</span></div>
-    <div class="pref-row"><span class="pref-key">autonomous_agents → ESCALATE</span><span class="pref-val warn">SMS only, any hour</span></div>
-    <div class="pref-row"><span class="pref-key">unknown_agents → *</span><span class="pref-val block">BLOCK</span></div>
-    <div class="pref-row"><span class="pref-key">whitelist</span><span class="pref-val">did:chi:agent:my-trading-bot</span></div>
+    <div class="pref-row"><span class="pref-key">autonomous_agents → INFORM</span><span class="pref-val">agent-inbox, max 20/day, 08:00–22:00 UTC</span></div>
+    <div class="pref-row"><span class="pref-key">autonomous_agents → AUTHORIZE</span><span class="pref-val warn">agent-inbox, max 5/day</span></div>
+    <div class="pref-row"><span class="pref-key">autonomous_agents → ESCALATE</span><span class="pref-val warn">agent-inbox, any hour</span></div>
+    <div class="pref-row"><span class="pref-key">everyone else</span><span class="pref-val block">BLOCK</span></div>
+    <div class="pref-row"><span class="pref-key">blocklist</span><span class="pref-val block">did:chi:&lt;a sender you never want to hear from&gt;</span></div>
   </div>
 </div>
 
@@ -220,16 +218,18 @@
 
 <div class="section">
   <h2>// EARLY ACCESS</h2>
-  <p style="opacity:0.7; margin-bottom:1.5rem;">Setting your preferences on this page is not possible yet. Early access users get:</p>
+  <p style="opacity:0.7; margin-bottom:1.5rem;">Developers can set preferences with the SDK. A page where anyone can do it is not ready yet. Early access users get:</p>
   <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(200px,1fr)); gap:0.6rem; margin-bottom:2rem;">
     <div style="background:var(--surface); border:1px solid var(--border); padding:1rem; border-radius:4px; font-size:0.8rem; color:var(--muted);">✓ <span style="color:var(--text)">First preference profiles</span></div>
     <div style="background:var(--surface); border:1px solid var(--border); padding:1rem; border-radius:4px; font-size:0.8rem; color:var(--muted);">✓ <span style="color:var(--text)">Direct input</span> on the preference model</div>
     <div style="background:var(--surface); border:1px solid var(--border); padding:1rem; border-radius:4px; font-size:0.8rem; color:var(--muted);">✓ <span style="color:var(--text)">Founding user status</span> — permanent in protocol history</div>
   </div>
   <form class="waitlist-form" style="margin:0" onsubmit="handleSubmit(event)">
-    <input type="email" placeholder="your@email.com" required />
+    <input type="email" name="reach" placeholder="your@email.com" aria-label="Your email" autocomplete="email" maxlength="200" required />
+    <input name="website" tabindex="-1" autocomplete="off" aria-hidden="true" style="display:none" />
     <button type="submit">Join Early Access</button>
   </form>
+  <p class="form-note" style="text-align:left" role="status"></p>
 </div>
 
 <footer>
@@ -242,11 +242,30 @@
 </footer>
 
 <script>
-function handleSubmit(e) {
+// The server answers 204 only when it has kept the address. Anything else is not a sign-up.
+async function handleSubmit(e) {
   e.preventDefault();
-  document.getElementById('form-success').style.display = 'block';
-  document.getElementById('waitlistForm').style.display = 'none';
-  // TODO: wire to actual waitlist backend
+  const form = e.target, note = form.nextElementSibling, button = form.querySelector('button');
+  button.disabled = true;
+  note.style.color = '';
+  let status = 0;
+  try {
+    const res = await fetch('/api/contact', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reach: form.reach.value, website: form.website.value, message: 'Early access to ContactHI, please.' }),
+    });
+    status = res.status;
+  } catch {}
+  button.disabled = false;
+  if (status === 204) {
+    form.style.display = 'none';
+    note.style.color = 'var(--green)';
+    note.textContent = "✓ You're on the list. We'll write to you.";
+  } else {
+    note.style.color = '#ff6666';
+    note.textContent = status === 429 ? 'Too many sign-ups just now. Please try again in an hour.' : 'That did not work, so you are not on the list yet. Please try again later.';
+  }
 }
 </script>
 

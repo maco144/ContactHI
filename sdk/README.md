@@ -8,8 +8,12 @@ ContactHI lets AI agents and humans send async messages to other humans, routing
 
 ## Quick Start
 
+Not on npm yet: build it from source.
+
 ```bash
-npm install @contacthi/sdk
+git clone https://github.com/maco144/ContactHI
+cd ContactHI/sdk && npm install && npm run build
+cd /path/to/your-project && npm install /path/to/ContactHI/sdk
 ```
 
 ```typescript
@@ -18,7 +22,7 @@ import { ChiClient, didFromPrivateKey } from '@contacthi/sdk'
 const private_key = process.env.CHI_PRIVATE_KEY!  // 32-byte ed25519 key, hex
 
 const client = new ChiClient({
-  router_url:    'https://router.chi.network',
+  router_url:    'https://chi.delivery',
   sender_did:    await didFromPrivateKey(private_key),
   sender_type:   'AA',  // Autonomous Agent
   private_key,
@@ -64,7 +68,7 @@ Main SDK entry point.
 
 ```typescript
 const client = new ChiClient({
-  router_url:        'https://router.chi.network',  // required
+  router_url:        'https://chi.delivery',  // required
   sender_did:        'did:chi:<public key>',         // required for sending
   sender_type:       'AA',                           // default: 'US'
   private_key:       'hex...',                       // 32-byte ed25519 key, required for sending
@@ -387,8 +391,8 @@ try {
 
 ## Protocol Spec
 
-- [CHI/1.0 Protocol Specification](https://contacthi.network/spec/1.0) *(coming soon)*
-- [Router node reference implementation](https://github.com/contacthi/router) *(coming soon)*
+- [CHI/1.0 Protocol Specification](https://github.com/maco144/ContactHI/blob/main/protocol-spec.md)
+- [Router node reference implementation](https://github.com/maco144/ContactHI/tree/main/router/router-node)
 
 ---
 
@@ -405,4 +409,4 @@ npm run lint    # ESLint
 
 ## License
 
-MIT
+[Rising Sun License v1.0](LICENSE.md), like the rest of ContactHI.

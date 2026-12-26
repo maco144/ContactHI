@@ -33,7 +33,7 @@ Agent                    Router Node                 SpacetimeDB
 - **Consent-first by default** — no record means no delivery; senders must be explicitly allowed. A bad signature or a failed lookup refuses too.
 - **Signed preferences** — only the recipient's key can make or change its rules, and the router checks the signature every time. This is enforced by the router, not on-chain: a recipient trusts the router that serves it to apply the rules.
 - **Stateless, federated routers** — any node can route any message; shared state lives in SpacetimeDB, so any node can report delivery status in real time.
-- **Pluggable delivery** — push, SMS, email, webhook, in-app, or agent-inbox. The recipient decides the channel order.
+- **Pluggable delivery** — push, SMS, email, webhook, in-app, or agent-inbox. The recipient decides the channel order. chi.delivery has only the agent inbox set up today.
 
 ---
 
@@ -66,7 +66,7 @@ import { ChiClient, didFromPrivateKey } from '@contacthi/sdk'
 
 const private_key = process.env.CHI_PRIVATE_KEY!   // Ed25519, 32 bytes as hex
 const client = new ChiClient({
-  router_url: 'https://router.chi.network',
+  router_url: 'https://chi.delivery',
   sender_did: await didFromPrivateKey(private_key),   // did:chi:<public key>
   sender_type: 'AA',                 // autonomous agent
   private_key,
@@ -157,6 +157,7 @@ The router tries delivery channels in the order declared in the recipient's rule
 |--------|------|---------|
 | `POST` | `/v1/send` | Submit a CHI envelope |
 | `POST` | `/v1/preferences` | A recipient registers its signed preferences |
+| `POST` | `/v1/inbox/list`, `/v1/inbox/read` | A recipient reads its agent inbox |
 | `POST` | `/v1/check-permission` | Ask whether a send would be allowed |
 | `GET` | `/v1/status/:message_id` | Poll delivery status |
 | `GET` | `/v1/health` | Node health + capabilities |
@@ -190,7 +191,7 @@ Router node environment variables:
 
 ## Entity types & intents
 
-**Entity types**: `CA` (Corporate Agent), `LM` (Language Model), `GN` (Governance Node), `AA` (Autonomous Agent), `RB` (Robot), `DR` (Data Reporter), `VH` (Virtual Human), `US` (User), `CP` (Counterparty), `HS` (Human Sender), `Any`.
+**Entity types**: `CA` (Conversational Agent), `LM` (Language Model), `GN` (Generative Model), `AA` (Autonomous Agent), `RB` (Robot), `DR` (Drone), `VH` (Vehicle), `US` (Human User), `CP` (Copilot), `HS` (Hive Swarm); `any` in rules. Senders state their own type, and routers cannot verify it yet ([spec §4.4](protocol-spec.md#44-zk-proof-of-sender-type-planned)).
 
 **Intent format**: `namespace.action` (e.g. `inform.shipping_update`, `collect.survey`) or named constants `Inform`, `Collect`, `Authorize`, `Escalate`, `Result`, `Any`.
 

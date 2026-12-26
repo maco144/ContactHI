@@ -9,7 +9,7 @@
  *
  *   const private_key = process.env.CHI_PRIVATE_KEY!
  *   const client = new ChiClient({
- *     router_url: 'https://router.chi.network',
+ *     router_url: 'https://chi.delivery',
  *     sender_did: await didFromPrivateKey(private_key),
  *     sender_type: 'AA',
  *     private_key,
