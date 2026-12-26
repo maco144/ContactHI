@@ -28,6 +28,9 @@ export { ChiClient } from './client'
 // Preferences manager (also accessible as client.preferences)
 export { PreferencesManager, signPreferences } from './preferences'
 
+// Agent inbox (also accessible as client.inbox)
+export { InboxManager } from './inbox'
+
 // Envelope utilities
 export {
   createEnvelope,
@@ -71,6 +74,9 @@ export type {
   // Preferences
   Preferences,
   PreferenceRecord,
+  // Agent inbox
+  InboxMessage,
+  InboxPage,
   PreferenceRule,
   RateLimitPolicy,
   TimeWindow,

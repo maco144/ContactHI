@@ -6,6 +6,7 @@
  *   - Permission checks before sending (optional but recommended)
  *   - Polling for delivery acknowledgements
  *   - Exposing a PreferencesManager for the caller's own preferences
+ *   - Exposing an InboxManager for the caller's own agent inbox
  */
 
 import type {
@@ -21,6 +22,7 @@ import type {
 } from './types'
 import { createEnvelope, signEnvelope } from './envelope'
 import { PreferencesManager } from './preferences'
+import { InboxManager } from './inbox'
 import { createDID } from './did'
 import {
   ChiError,
@@ -54,6 +56,9 @@ export class ChiClient {
   /** Set who may contact you, and check who you may contact */
   public readonly preferences: PreferencesManager
 
+  /** Read the messages in your own agent inbox */
+  public readonly inbox: InboxManager
+
   constructor(config: ReachClientConfig) {
     if (!config.router_url) {
       throw new ConfigError('router_url')
@@ -62,11 +67,13 @@ export class ChiClient {
     this.config = config
     this.base_url = config.router_url.replace(/\/$/, '')
 
-    this.preferences = new PreferencesManager({
+    const own = {
       router_url: config.router_url,
       sender_did: config.sender_did,
       private_key: config.private_key,
-    })
+    }
+    this.preferences = new PreferencesManager(own)
+    this.inbox = new InboxManager(own)
   }
 
   // ---------------------------------------------------------------------------

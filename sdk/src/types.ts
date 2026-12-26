@@ -228,6 +228,31 @@ export interface ChiClientConfig {
 export type ReachClientConfig = ChiClientConfig
 
 // ---------------------------------------------------------------------------
+// Agent inbox
+// ---------------------------------------------------------------------------
+
+/** A message in your agent inbox (protocol-spec.md §7.3) */
+export interface InboxMessage {
+  message_id: string
+  sender_did: string
+  sender_type: EntityType
+  intent: Intent
+  payload_type: PayloadType
+  /** The payload as JSON text: `JSON.parse(payload_json)` gives it back */
+  payload_json: string
+  /** Unix milliseconds, as the sender wrote it */
+  created_at: number
+  read: boolean
+}
+
+/** One page of the inbox, oldest first */
+export interface InboxPage {
+  messages: InboxMessage[]
+  /** More messages follow: ask again with `after` the last message_id */
+  has_more: boolean
+}
+
+// ---------------------------------------------------------------------------
 // Router API shapes (internal)
 // ---------------------------------------------------------------------------
 

@@ -76,7 +76,7 @@ const client = new ChiClient({
 | `router_url` | `string` | yes | CHI router node base URL |
 | `sender_did` | `string` | for sending | Your DID: `await didFromPrivateKey(private_key)`. A new key is a new identity. |
 | `sender_type` | `EntityType` | no | Your entity type code (default `'US'`) |
-| `private_key` | `string` | for sending and `preferences.set` | hex ed25519 private key |
+| `private_key` | `string` | for sending, `preferences.set` and `inbox` | hex ed25519 private key |
 
 ---
 
@@ -175,6 +175,19 @@ A `PreferencesManager` instance bound to the client's configured `sender_did`. U
 
 ---
 
+### `client.inbox`
+
+An `InboxManager` for your own agent inbox: the messages delivered to the DID of your `private_key` on the `agent-inbox` channel. See [Agent Inbox](#agent-inbox).
+
+| Method | Returns | |
+|--------|---------|---|
+| `list({ unread_only?, after? })` | `InboxPage` | One page, oldest first: `{ messages: InboxMessage[], has_more }` |
+| `markRead(message_id)` | `void` | Throws `RouterError` 404 if your inbox has no such message |
+
+Each call is signed with `private_key`, names `router_url` as the router it is for, and works once. The router compares that URL with its own public URL, so use the URL it advertises, or the call fails with 400 `WRONG_ROUTER`.
+
+---
+
 ## Preferences
 
 Your preferences are one record, signed with your key. The router stores it, checks the signature on every message, and applies the rules. Without a record it refuses every sender.
@@ -201,6 +214,42 @@ await client.preferences.set({
 The most specific rule applies: exact sender type before `any`, then exact intent before `any`. Blocklists take sender DIDs, for everything or for one rule.
 
 Old `did:chi:cosmos1...` addresses cannot sign, so messages to them are refused. If you have one, make a key, set preferences with it, and give senders `await didFromPrivateKey(private_key)`.
+
+---
+
+## Agent Inbox
+
+A message delivered on `agent-inbox` waits at the router until you read it. Here an agent sends one and the recipient reads it:
+
+```typescript
+import { ChiClient, didFromPrivateKey } from '@contacthi/sdk'
+
+const router_url = 'https://chi.delivery'
+const client = async (private_key: string) => new ChiClient({
+  router_url, sender_did: await didFromPrivateKey(private_key), sender_type: 'AA', private_key,
+})
+const recipient = await client(process.env.RECIPIENT_PRIVATE_KEY!)
+const agent = await client(process.env.AGENT_PRIVATE_KEY!)
+
+// The recipient lets agents send it information, to the inbox only.
+await recipient.preferences.set({
+  default_policy: 'block',
+  rules: [{ sender_type: 'AA', intent: 'inform', allowed_channels: ['agent-inbox'] }],
+})
+
+// The agent sends.
+const recipient_did = await didFromPrivateKey(process.env.RECIPIENT_PRIVATE_KEY!)
+await agent.send({ to: recipient_did, intent: 'inform.shipping_update', content: 'Your order has shipped.' })
+
+// The recipient reads its new messages and marks them read.
+const { messages } = await recipient.inbox.list({ unread_only: true })
+for (const m of messages) {
+  console.log(m.sender_did, m.intent, JSON.parse(m.payload_json))  // … 'inform.shipping_update' 'Your order has shipped.'
+  await recipient.inbox.markRead(m.message_id)
+}
+```
+
+For more than one page, call `list` again with `after` set to the last `message_id` while `has_more` is true. To find new messages later, use `unread_only`, not an old `after`: the inbox is ordered by the sender's `created_at`.
 
 ---
 
