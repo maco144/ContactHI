@@ -315,7 +315,7 @@ The form on chi.contact posts to `/api/contact`, which the web server passes to 
 
 ## Testing Philosophy
 
-- SDK tests live in `sdk/tests/` and use Jest + ts-jest (101 tests)
+- SDK tests live in `sdk/tests/` and use Jest + ts-jest (109 tests)
 - Contract tests live in `contracts/src/tests.rs`, run with `cargo test` (31 tests)
 - ⚠️ **`cargo test` on zero tests prints `test result: ok`.** The contract had no
   tests at all until 2026-09-02 and reported success the whole time. Check the
@@ -327,13 +327,13 @@ The form on chi.contact posts to `/api/contact`, which the web server passes to 
 - `scripts/test-spacetime.sh` runs the module and the router against a throwaway local
   engine: caller checks on every reducer and procedure, table access, send → status → inbox. Run it when you
   change either side; a new reducer or procedure must be added to its `CALLS` or `PROCEDURES` list or it fails
-- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 71 tests):
+- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 72 tests):
   `consent.test.ts` runs a real router process against a fake SpacetimeDB (`fakeSpacetime.ts`);
   `preferences.test.ts` checks registration and the meaning of every rule;
   `send.test.ts` checks sender signatures on `/v1/send` with envelopes from the SDK;
   `rateLimit.test.ts` checks which address the per-IP limit counts;
   `cache.test.ts` checks that `TtlCache` stays at its cap;
   `nullcone.test.ts` checks how long and how many threat-feed answers are remembered;
-  `inbox.test.ts` checks who may read an inbox;
+  `inbox.test.ts` checks who may read an inbox, also through the SDK;
   `webhook.test.ts` checks which webhook addresses are refused (TLS fixture in `tests/fixtures/`)
 - All SDK tests mock the router's HTTP answers

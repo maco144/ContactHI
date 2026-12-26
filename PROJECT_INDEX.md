@@ -40,6 +40,8 @@ ContactHI/
 │       ├── envelope.ts           # Create/sign/verify CHI envelopes
 │       ├── uuid.ts               # randomUUID for message_id: Web Crypto, else Node crypto
 │       ├── preferences.ts        # PreferencesManager
+│       ├── inbox.ts              # InboxManager: list and mark read your agent inbox
+│       ├── request.ts            # Sign and POST a recipient's own requests
 │       ├── did.ts                # DID utilities
 │       ├── types.ts              # All TypeScript types
 │       └── errors.ts             # Error classes

@@ -10,6 +10,7 @@ import { createServer, Server } from 'node:http';
 import { AddressInfo } from 'node:net';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import express from 'express';
+import { ChiClient, didFromPrivateKey } from '../../../sdk/src';
 
 const MINUTE = 60_000;
 const ROUTER = 'https://router.example';
@@ -120,6 +121,26 @@ test('the owner lists its messages and marks one read', async () => {
   const read = await post('read', owner.request('inbox.read', { message_id: 'm1' }));
   assert.deepEqual([read.status, read.body], [200, { message_id: 'm1', read: true }]);
   assert.deepEqual(ids(await post('list', owner.request('inbox.list', { unread_only: true }))), ['m2']);
+});
+
+test('the SDK lists the inbox and marks a message read', async () => {
+  const private_key = generateKeyPairSync('ed25519').privateKey.export({ format: 'jwk' }).d!;
+  const key = Buffer.from(private_key, 'base64url').toString('hex');
+  const did = await didFromPrivateKey(key);
+  inbox.push({ id: 'sdk', to: did, read: false });
+  const client = new ChiClient({ router_url: ROUTER, sender_did: did, private_key: key });
+
+  // The client signs for ROUTER, the URL this router advertises; it listens on `url`.
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (input, init) => realFetch(String(input).replace(ROUTER, url), init);
+  try {
+    assert.deepEqual((await client.inbox.list()).messages.map((m) => m.message_id), ['sdk']);
+    await client.inbox.markRead('sdk');
+    assert.deepEqual(await client.inbox.list({ unread_only: true }), { messages: [], has_more: false });
+    await assert.rejects(client.inbox.markRead('m1'), /404/);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });
 
 test('another DID sees only its own inbox and cannot mark the message read', async () => {
