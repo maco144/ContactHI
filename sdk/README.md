@@ -409,4 +409,4 @@ npm run lint    # ESLint
 
 ## License
 
-MIT
+[Rising Sun License v1.0](LICENSE.md), like the rest of ContactHI.
