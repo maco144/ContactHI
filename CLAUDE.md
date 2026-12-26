@@ -236,7 +236,7 @@ import { ChiClient, didFromPrivateKey } from '@contacthi/sdk'
 
 const private_key = process.env.CHI_PRIVATE_KEY!
 const client = new ChiClient({
-  router_url: 'https://router.chi.network',
+  router_url: 'https://chi.delivery',
   sender_did: await didFromPrivateKey(private_key),
   sender_type: 'AA',
   private_key,
@@ -305,6 +305,11 @@ returned `"status":"ok"` while every write 404'd. Smoke-test the real path inste
 a non-null `channel_used`. `scripts/diagnose.sh` does exactly that through the public URL,
 plus container state, SpacetimeDB heartbeat age, advertised endpoint and 24h log errors.
 Exit 1 on any FAIL. `created_at` is Unix **milliseconds** — an ISO string is a 400.
+
+`scripts/probe.sh` is the small version for a monitor: it registers rules, sends, reads the inbox, and says nothing when all of
+that works. It keeps its two keys in `CHI_PROBE_DIR`, outside the repo.
+
+The form on chi.contact posts to `/api/contact`, which the web server passes to a contact service. Only a 204 means the address was kept.
 
 ---
 

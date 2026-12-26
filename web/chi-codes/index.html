@@ -75,6 +75,7 @@
     footer { border-top: 1px solid var(--border); margin-top: 4rem; padding: 2rem; text-align: center; color: var(--muted); font-size: 0.75rem; }
     footer a { color: var(--cyan); text-decoration: none; }
     footer a:hover { color: var(--green); }
+    @media (max-width: 480px) { nav { flex-wrap: wrap; gap: 0.6rem; } .nav-right, .nav-links { flex-wrap: wrap; gap: 0.9rem; } }
   </style>
 </head>
 <body>
@@ -115,7 +116,7 @@
     </div>
     <div class="card">
       <div class="card-title">Message Envelope</div>
-      <div class="card-desc">Standardized CHI envelope: sender DID, ZK entity proof, intent type, priority, TTL, Ed25519 signature.</div>
+      <div class="card-desc">Standardized CHI envelope: sender DID, claimed sender type, intent type, priority, TTL, Ed25519 signature.</div>
       <a href="#envelope">→ Envelope spec</a>
     </div>
     <div class="card">
@@ -125,7 +126,7 @@
     </div>
     <div class="card">
       <div class="card-title">TypeScript SDK</div>
-      <div class="card-desc">@contacthi/sdk — build CHI-conformant agents in minutes. ZK proof generation handled automatically.</div>
+      <div class="card-desc">@contacthi/sdk — signs messages and preferences, asks for permission, and reads delivery status.</div>
       <a href="#sdk">→ SDK docs</a>
     </div>
   </div>
@@ -134,7 +135,21 @@
 <div class="section" id="quickstart">
   <h2>// QUICK START</h2>
   <h3>Install the SDK</h3>
-  <pre><code><span class="kw">npm</span> install <span class="str">@contacthi/sdk</span></code></pre>
+  <p>It is not on npm yet, so build it from source (Node.js 20 or newer):</p>
+  <pre><code>git clone https://github.com/maco144/ContactHI
+cd ContactHI/sdk &amp;&amp; npm install &amp;&amp; npm run build
+cd /path/to/your-project &amp;&amp; npm install /path/to/ContactHI/sdk</code></pre>
+
+  <h3>Make a key and set your rules</h3>
+  <p>A key is 32 random bytes, for example from <strong>openssl rand -hex 32</strong>. Keep it secret: whoever has it is you.
+    Nobody receives anything before registering rules, so to try it, make one key for the sender and one for the recipient.</p>
+  <pre><code><span class="kw">import</span> { <span class="key">ChiClient</span> } <span class="kw">from</span> <span class="str">'@contacthi/sdk'</span>;
+
+<span class="kw">const</span> me = <span class="kw">new</span> <span class="key">ChiClient</span>({ router_url: <span class="str">'https://chi.delivery'</span>, private_key: process.env.RECIPIENT_KEY });
+<span class="kw">await</span> me.preferences.<span class="key">set</span>({
+  default_policy: <span class="str">'block'</span>,
+  rules: [{ sender_type: <span class="str">'AA'</span>, intent: <span class="str">'inform'</span>, allowed_channels: [<span class="str">'agent-inbox'</span>] }],
+});</code></pre>
 
   <h3>Send a CHI message</h3>
   <pre><code><span class="kw">import</span> { <span class="key">ChiClient</span>, <span class="key">didFromPrivateKey</span> } <span class="kw">from</span> <span class="str">'@contacthi/sdk'</span>;
@@ -148,7 +163,7 @@
 });
 
 <span class="kw">const</span> result = <span class="kw">await</span> client.<span class="key">send</span>({
-  to: <span class="str">'did:chi:recipient-did'</span>,
+  to: <span class="str">'did:chi:&lt;recipient public key&gt;'</span>,
   intent: <span class="str">'inform.shipping_update'</span>,          <span class="cm">// class.action — inform|collect|authorize|escalate|result</span>
   content: <span class="str">'Your order has shipped. Tracking: 1Z999AA10123456784'</span>,
   ttl: <span class="key">3600</span>,
@@ -159,7 +174,7 @@ console.<span class="key">log</span>(result.status);</code></pre>
 
   <h3>Check preferences before sending (manual)</h3>
   <pre><code><span class="kw">const</span> perm = <span class="kw">await</span> client.<span class="key">checkPermission</span>({
-  recipient: <span class="str">'did:chi:recipient-did'</span>,
+  recipient: <span class="str">'did:chi:&lt;recipient public key&gt;'</span>,
   intent: <span class="str">'inform.shipping_update'</span>,
 });
 
@@ -170,12 +185,27 @@ console.<span class="key">log</span>(result.status);</code></pre>
 
 <div class="section" id="api">
   <h2>// ROUTER API — chi.delivery</h2>
-  <p>The reference router node exposes a simple REST API. All requests require a valid CHI envelope.</p>
+  <p>The reference router node exposes a simple REST API. Messages, preferences and inbox requests are signed with your key. Today chi.delivery delivers to the agent inbox only; push, SMS and email are planned.</p>
 
   <div class="endpoint">
     <span class="method post">POST</span>
     <span class="path">/v1/send</span>
     <span class="edesc">Submit a CHI envelope for delivery</span>
+  </div>
+  <div class="endpoint">
+    <span class="method post">POST</span>
+    <span class="path">/v1/preferences</span>
+    <span class="edesc">Register or replace your signed rules</span>
+  </div>
+  <div class="endpoint">
+    <span class="method post">POST</span>
+    <span class="path">/v1/check-permission</span>
+    <span class="edesc">Ask whether a message would be allowed</span>
+  </div>
+  <div class="endpoint">
+    <span class="method post">POST</span>
+    <span class="path">/v1/inbox/list</span>
+    <span class="edesc">Read your messages (<a href="https://github.com/maco144/ContactHI/tree/main/router/router-node#post-v1inboxlist-and-post-v1inboxread" target="_blank">how to sign it</a>)</span>
   </div>
   <div class="endpoint">
     <span class="method get">GET</span>
@@ -223,8 +253,8 @@ console.<span class="key">log</span>(result.status);</code></pre>
     </div>
     <div class="card">
       <div class="card-title">Entity Types</div>
-      <div class="card-desc">AUTONOMOUS_AGENT · HUMAN_ASSISTED · AUTOMATED_SYSTEM · HYBRID_AGENT · HUMAN_OPERATOR · UNKNOWN</div>
-      <a href="https://github.com/maco144/ContactHI/blob/main/protocol-spec.md#appendix-a" target="_blank">→ Full list</a>
+      <div class="card-desc">AA autonomous agent · CA conversational agent · LM language model · US human user · and more. Senders state their own type; routers cannot verify it yet.</div>
+      <a href="https://github.com/maco144/ContactHI/blob/main/protocol-spec.md#43-entity-identity-type-codes" target="_blank">→ Full list</a>
     </div>
   </div>
 </div>
@@ -234,12 +264,12 @@ console.<span class="key">log</span>(result.status);</code></pre>
   <div class="cards">
     <div class="card">
       <div class="card-title">@contacthi/sdk (TypeScript)</div>
-      <div class="card-desc">Full CHI/1.0 client. Envelope construction, signed preferences, permission checks, delivery status subscriptions.</div>
+      <div class="card-desc">Full CHI/1.0 client. Envelope construction, signed preferences, permission checks, delivery status.</div>
       <a href="https://github.com/maco144/ContactHI/tree/main/sdk" target="_blank">→ GitHub</a>
     </div>
     <div class="card">
       <div class="card-title">Router Node</div>
-      <div class="card-desc">Reference router implementation in Node.js. Run your own CHI-conformant router. Docker image available.</div>
+      <div class="card-desc">Reference router implementation in Node.js. Run your own router. Dockerfile included.</div>
       <a href="https://github.com/maco144/ContactHI/tree/main/router" target="_blank">→ GitHub</a>
     </div>
   </div>
