@@ -496,9 +496,9 @@ The Critical band is intentionally a last resort. Senders that abuse it will be 
 |-------|-------------|
 | payload | 1 MB |
 | message_id | 36 bytes (UUID) |
-| Entire envelope | 1.1 MB |
+| Entire envelope (the request body) | 1 MB |
 
-Routers MUST reject envelopes exceeding these limits with HTTP 413.
+Routers MUST reject envelopes exceeding these limits with HTTP 413 `ENVELOPE_TOO_LARGE`, and a request body that is not JSON with HTTP 400 `INVALID_JSON`.
 
 ### 6.6 Canonical Serialization
 
@@ -716,7 +716,7 @@ Routers write to this table:
 - When the channel adapter reports a read receipt (status: `Read`)
 - When a response is received and routed back (status: `Responded`)
 - When TTL expires before delivery (status: `Expired`)
-- When delivery fails after all retries (status: `Failed`)
+- When every permitted channel failed (status: `Failed`)
 
 Routers subscribe to this table to avoid duplicate delivery if a message is submitted to multiple routers.
 
@@ -728,13 +728,11 @@ When a message would exceed a rate limit:
 - Return `RATE_LIMIT_EXCEEDED` immediately.
 - Include `retry_after` in the error response, set to when the next period begins.
 
-### 7.6 Message Routing and Retry
+### 7.6 Message Routing
 
-If a delivery channel adapter fails transiently (network error, channel unavailable):
-- Retry up to 3 times with exponential backoff: 30s, 2min, 10min.
-- If TTL would expire before the next retry, discard and write `Expired` ack.
-- If all retries are exhausted, try the next permitted channel (if any).
-- If no channels succeed, write `Failed` ack and notify sender via status endpoint.
+The router tries the permitted channels in the order the matched rule lists them, once each, and stops at the first success.
+- It does not retry a channel that failed, also not later.
+- If no channel succeeds, it writes a `Failed` ack, which the sender sees at the status endpoint. To try again, the sender sends the message with a new `message_id`; a repeated `message_id` is `DUPLICATE_MESSAGE`.
 
 ### 7.7 Stateless Content Handling
 
@@ -821,7 +819,7 @@ POSTs the full CHI/1.0 envelope as the request body to the registered URL.
 - Content-Type: `application/json`
 - Includes `X-CHI-Signature` header: HMAC-SHA256 of the body using a shared secret configured during webhook registration.
 - Expects HTTP 2xx response within 30 seconds.
-- On non-2xx response, retry per router retry policy.
+- A non-2xx response counts as a failed channel; it is not retried (Section 7.6).
 
 ---
 
@@ -891,7 +889,9 @@ All error codes are returned as strings in the `error` field of error responses.
 | `REQUEST_REPLAYED` | 409 | An inbox request was already used. Sign a new one. |
 | `CLOCK_SKEW` | 400 | `created_at` is more than 5 minutes from the router's current time, in either direction. |
 | `DUPLICATE_MESSAGE` | 409 | The `message_id` was used before. The message is not delivered and the first one keeps its status. |
-| `ENVELOPE_TOO_LARGE` | 413 | The envelope exceeds size limits defined in Section 6.5. |
+| `INVALID_JSON` | 400 | The request body is not valid JSON. |
+| `INVALID_BODY` | 4xx | The request body could not be read otherwise, for example an unknown `Content-Encoding` (415). |
+| `ENVELOPE_TOO_LARGE` | 413 | The request body is over 1 MB, the limit in Section 6.5. |
 | `VERSION_UNSUPPORTED` | 400 | The `chi` field specifies a version this router does not support. |
 | `REGISTRY_UNAVAILABLE` | 503 | The recipient's preferences, or in a permission check the rate-limit count, could not be read. Router MUST NOT route without them. |
 | `SPACETIMEDB_UNAVAILABLE` | 503 | The database did not answer, so the message could not be counted or recorded. It was not delivered; retry with a new `message_id`. |

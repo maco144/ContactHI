@@ -114,7 +114,10 @@ sending.
 is signed by the key in `recipient_did` for this router, at most 5 minutes old, and works once.
 
 ### router/router-node/src/services/delivery.ts
-Multi-channel delivery orchestration: agent-inbox (SpacetimeDB), push (FCM), SMS (Twilio), email (SMTP), webhook.
+Multi-channel delivery orchestration: agent-inbox (SpacetimeDB), push (FCM), SMS (Twilio), email (SMTP), webhook. Each channel is tried once, no retry.
+
+### router/router-node/src/middleware/jsonBody.ts
+JSON body parser for every route: not JSON is 400 `INVALID_JSON`, over 1 MB is 413 `ENVELOPE_TOO_LARGE`.
 
 ### router/router-node/src/middleware/validate.ts
 CHI envelope structural validation (version, DIDs, intent format, TTL, clock skew).
@@ -209,7 +212,7 @@ refuses to start without it. Consent has no setting: the router always enforces 
 | `sdk/tests/client.test.ts` | 33 | ChiClient — send, checkPermission, waitForAck |
 | `sdk/tests/preferences.test.ts` | 10 | signPreferences, PreferencesManager |
 | `sdk/tests/setup.ts` | — | Jest global setup |
-| `router/router-node/tests/consent.test.ts` | 12 | No record, bad signature, failed lookup, one limit for every spelling, health claims (`npm test`) |
+| `router/router-node/tests/consent.test.ts` | 15 | No record, bad signature, failed lookup, one limit for every spelling, health claims, malformed and oversized bodies (`npm test`) |
 | `router/router-node/tests/preferences.test.ts` | 11 | Registration (forged, altered, older, malformed) and rule matching (`npm test`) |
 | `router/router-node/tests/send.test.ts` | 15 | Sender signature and DID checks on `/v1/send`, with envelopes from the SDK (`npm test`) |
 | `router/router-node/tests/rateLimit.test.ts` | 3 | Which address the per-IP limit counts (`npm test`) |

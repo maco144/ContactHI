@@ -12,6 +12,7 @@ import {
   ChiClient, createEnvelope, didFromPrivateKey, signEnvelope, signPreferences, verifyEnvelope,
 } from '../../../sdk/src';
 import { FakeSpacetime, listen } from './fakeSpacetime';
+import { installJsonBody } from '../src/middleware/jsonBody';
 
 const KEY = 'a'.repeat(64); // test keys, used nowhere else
 const OTHER_KEY = 'b'.repeat(64);
@@ -31,7 +32,7 @@ before(async () => {
   const { sendRouter } = await import('../src/routes/send');
   const { checkPermissionRouter } = await import('../src/routes/checkPermission');
   const app = express();
-  app.use(express.json({ limit: '1mb' }));
+  installJsonBody(app);
   app.use('/v1/send', sendRouter);
   app.use('/v1/check-permission', checkPermissionRouter);
   router = createServer(app);
