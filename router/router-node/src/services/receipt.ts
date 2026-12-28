@@ -1,7 +1,7 @@
 import { createHash, createPrivateKey, createPublicKey, KeyObject, sign } from 'crypto';
 import { config } from '../config';
 import { canonicalize } from '../middleware/verifySender';
-import type { PreferenceRule } from './preferences';
+import type { PreferenceRecord, PreferenceRule } from './preferences';
 
 /**
  * Delivery receipts (protocol-spec.md §7.8): after a delivery, this router signs
@@ -16,14 +16,11 @@ export const RECEIPT_ACTION = 'receipt.delivery' as const;
 /** The matched rule as a receipt shows it: without the blocklist, which names other senders. */
 export type ReceiptRule = Omit<PreferenceRule, 'blocklist'>;
 
-export interface Consent {
+export interface Receipt {
   /** SHA-256 of the recipient's signed record, canonical JSON with its signature. */
   preferences_hash: string;
   decision: 'RULE_MATCH' | 'DEFAULT_ALLOW';
   rule?: ReceiptRule;
-}
-
-export interface Receipt extends Consent {
   action: typeof RECEIPT_ACTION;
   router_did: string;
   message_id: string;
@@ -62,27 +59,54 @@ function receiptSigner() {
   return signer;
 }
 
-/** This router's receipt DID, or null when it issues no receipts. */
-export function receiptDid(): string | null {
+/** This router's receipt DID, or null when it issues none. Throws when the key is malformed. */
+export function checkReceiptKey(): string | null {
   return receiptSigner()?.did ?? null;
 }
 
-/** A signed receipt for a delivered envelope, or undefined when this router has no receipt key. */
+/** This router's receipt DID, or null when it issues no receipts. */
+export function receiptDid(): string | null {
+  try {
+    return checkReceiptKey();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A signed receipt for a delivered envelope, or undefined when this router has
+ * no receipt key or cannot make one: the message is delivered either way.
+ */
 export function issueReceipt(
   envelope: object & { message_id: string },
-  recipient_did: string,
-  consent: Consent,
+  consent: { record: PreferenceRecord; rule?: PreferenceRule },
+  channel: string
+): Receipt | undefined {
+  try {
+    return signReceipt(envelope, consent, channel);
+  } catch (err) {
+    console.error('[receipt] could not issue a receipt:', err);
+    return undefined;
+  }
+}
+
+function signReceipt(
+  envelope: object & { message_id: string },
+  { record, rule }: { record: PreferenceRecord; rule?: PreferenceRule },
   channel: string
 ): Receipt | undefined {
   const s = receiptSigner();
   if (!s) return undefined;
+  const shown = rule && (({ blocklist, ...r }) => r)(rule); // a blocklist names other senders
   const unsigned = {
     action: RECEIPT_ACTION,
     router_did: s.did,
     message_id: envelope.message_id,
-    recipient_did,
+    recipient_did: record.recipient_did,
     envelope_hash: hashOf(envelope),
-    ...consent,
+    preferences_hash: hashOf(record),
+    decision: shown ? ('RULE_MATCH' as const) : ('DEFAULT_ALLOW' as const),
+    ...(shown && { rule: shown }),
     channel,
     issued_at: Date.now(),
   };

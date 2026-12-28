@@ -158,7 +158,7 @@ sendRouter.post('/', validateEnvelope, verifySender, async (req: Request, res: R
   // ------------------------------------------------------------------
   if (deliveryResult.success) {
     // Over the envelope as the sender signed it, so the sender can check the hash.
-    const receipt = issueReceipt(envelope, permission.recipient_did, permission.consent, deliveryResult.channel);
+    const receipt = issueReceipt(envelope, permission, deliveryResult.channel);
     return res.status(202).json({
       message_id,
       status: 'delivered',

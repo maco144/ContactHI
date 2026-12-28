@@ -10,7 +10,7 @@ import { preferencesRouter } from './routes/preferences';
 import { installRateLimit } from './middleware/rateLimit';
 import { installJsonBody } from './middleware/jsonBody';
 import { registerNode, startHeartbeat, startExpirySweep } from './services/spacetime';
-import { receiptDid } from './services/receipt';
+import { checkReceiptKey as receiptKeyDid } from './services/receipt';
 
 const app = express();
 
@@ -104,7 +104,7 @@ function assertSpacetimeToken(): void {
 function checkReceiptKey(): void {
   let did: string | null;
   try {
-    did = receiptDid();
+    did = receiptKeyDid();
   } catch (err) {
     console.error(`[startup] ${(err as Error).message}. Refusing to start.`);
     process.exit(1);

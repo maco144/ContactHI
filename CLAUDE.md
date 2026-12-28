@@ -326,7 +326,7 @@ The form on chi.contact posts to `/api/contact`, which the web server passes to 
 
 ## Testing Philosophy
 
-- SDK tests live in `sdk/tests/` and use Jest + ts-jest (109 tests)
+- SDK tests live in `sdk/tests/` and use Jest + ts-jest (111 tests)
 - Contract tests live in `contracts/src/tests.rs`, run with `cargo test` (31 tests)
 - ⚠️ **`cargo test` on zero tests prints `test result: ok`.** The contract had no
   tests at all until 2026-09-02 and reported success the whole time. Check the

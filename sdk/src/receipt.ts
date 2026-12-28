@@ -28,9 +28,14 @@ async function hashOf(value: unknown): Promise<string> {
   return Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join('')
 }
 
+/** The public key in a recipient DID, however the sender wrote it (`did:chi:X`, `did:cosmos:<chain>:X`, `X#AA`). */
+const RECIPIENT_KEY = /^(?:did:chi:|did:cosmos:[^:#]+:)?([0-9a-f]{64})(?:#[A-Z]{2})?$/
+
 /**
- * True when `receipt` is signed by `router_did` and is for `envelope`; with
- * `preferences`, also that it names that record. Makes no network request.
+ * True when `receipt` is signed by `router_did` and is for `envelope` and its
+ * recipient; with `preferences`, also that it names that record and the
+ * recipient signed it. It does not re-check the router's decision against the
+ * record: the router vouches for that with its signature. Makes no network request.
  *
  * @param router_did  - the router you trust, as its /v1/health shows in
  *                      `registry.receipt_did`. Any key can sign a receipt, so
@@ -45,9 +50,14 @@ export async function verifyReceipt(
   if (typeof receipt !== 'object' || receipt === null) return false
   if (receipt.action !== RECEIPT_ACTION || receipt.router_did !== expected.router_did) return false
   if (receipt.message_id !== expected.envelope.message_id) return false
+  const key = RECIPIENT_KEY.exec(expected.envelope.recipient_did)?.[1]
+  if (!key || receipt.recipient_did !== `did:chi:${key}`) return false
   if (receipt.envelope_hash !== (await hashOf(expected.envelope))) return false
-  if (expected.preferences && receipt.preferences_hash !== (await hashOf(expected.preferences))) {
-    return false
+  const prefs = expected.preferences
+  if (prefs) {
+    if (prefs.recipient_did !== receipt.recipient_did) return false
+    if (receipt.preferences_hash !== (await hashOf(prefs))) return false
+    if (!(await verifyObject(prefs, prefs.recipient_did))) return false
   }
   return verifyObject(receipt, receipt.router_did)
 }
