@@ -156,6 +156,14 @@ Submit a CHI/1.0 message envelope for delivery.
 }
 ```
 
+`400 Bad Request` — The body is not JSON (`INVALID_JSON`). `413 Payload Too Large` — The body is over 1 MB (`ENVELOPE_TOO_LARGE`). Every route answers these two the same way:
+```json
+{
+  "error": "ENVELOPE_TOO_LARGE",
+  "message": "The request body is over 1mb."
+}
+```
+
 `400 Bad Request` — Signature missing, or not valid for this envelope and `sender_did`:
 ```json
 {
@@ -378,7 +386,7 @@ Node health check and capability advertisement. Used by the router federation fo
 
 ## Delivery Channels
 
-The rule that allows a message lists its channels. The router tries them in that order, returning on the first success. A preference record can hold a webhook URL but no FCM token, phone number or email address yet, so `push`, `sms` and `email` do not deliver.
+The rule that allows a message lists its channels. The router tries them in that order, once each, returning on the first success. It does not retry: when every channel fails, the status is `failed`, and to try again the sender sends the message with a new `message_id`. A preference record can hold a webhook URL but no FCM token, phone number or email address yet, so `push`, `sms` and `email` do not deliver.
 
 | Channel | Description | Required config |
 |---|---|---|

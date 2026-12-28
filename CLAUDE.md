@@ -161,7 +161,7 @@ by the time the router accepted the message, never by the sender's `created_at`.
 answer is 503.
 
 ### Delivery Channel Ordering
-Router tries channels in the order declared in the recipient's preference rules. First success wins. When `default_policy: allow` decides, the channel is `agent-inbox` (SpacetimeDB write).
+Router tries channels in the order declared in the recipient's preference rules. First success wins. Each is tried once: there is no retry, so a message where every channel failed stays `failed`. When `default_policy: allow` decides, the channel is `agent-inbox` (SpacetimeDB write).
 
 ---
 
@@ -204,6 +204,7 @@ succeeded within 5 minutes, else `unverified`.
 - `intent` format: `^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$`, and the namespace MUST be an intent class (`inform|collect|authorize|escalate|result`) — an intent that cannot match a rule is rejected rather than silently dropped
 - `ttl_seconds`: 1–604800 (7 days)
 - `priority`: 0–255
+- A body that is not JSON is 400 `INVALID_JSON`; over 1 MB is 413 `ENVELOPE_TOO_LARGE` (`middleware/jsonBody.ts`, every route)
 - Reject if message already expired or `created_at` is more than 5 minutes from now, either way
 
 A `message_id` works once: `submit_message` answers `Err` for a repeated one, and the router
@@ -327,7 +328,7 @@ The form on chi.contact posts to `/api/contact`, which the web server passes to 
 - `scripts/test-spacetime.sh` runs the module and the router against a throwaway local
   engine: caller checks on every reducer and procedure, table access, send → status → inbox. Run it when you
   change either side; a new reducer or procedure must be added to its `CALLS` or `PROCEDURES` list or it fails
-- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 72 tests):
+- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 73 tests):
   `consent.test.ts` runs a real router process against a fake SpacetimeDB (`fakeSpacetime.ts`);
   `preferences.test.ts` checks registration and the meaning of every rule;
   `send.test.ts` checks sender signatures on `/v1/send` with envelopes from the SDK;

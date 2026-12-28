@@ -7,6 +7,7 @@ import { checkPermissionRouter } from './routes/checkPermission';
 import { inboxRouter } from './routes/inbox';
 import { preferencesRouter } from './routes/preferences';
 import { installRateLimit } from './middleware/rateLimit';
+import { installJsonBody } from './middleware/jsonBody';
 import { registerNode, startHeartbeat, startExpirySweep } from './services/spacetime';
 
 const app = express();
@@ -15,8 +16,8 @@ const app = express();
 // requests with an invalid body count too.
 installRateLimit(app);
 
-// Parse JSON bodies up to 1 MB
-app.use(express.json({ limit: '1mb' }));
+// JSON bodies up to 1 MB: malformed is 400, too large is 413
+installJsonBody(app);
 
 // Routes
 app.use('/v1/health', healthRouter);

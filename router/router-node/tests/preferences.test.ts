@@ -9,6 +9,7 @@ import express from 'express';
 import { didFromPrivateKey, Preferences, PreferenceRule, signPreferences } from '../../../sdk/src';
 import { signObject } from '../../../sdk/src/envelope';
 import { FakeSpacetime, listen } from './fakeSpacetime';
+import { installJsonBody } from '../src/middleware/jsonBody';
 
 const KEY = 'c'.repeat(64); // test keys, used nowhere else
 const OTHER_KEY = 'd'.repeat(64);
@@ -29,7 +30,7 @@ before(async () => {
   preferences = await import('../src/services/preferences');
   const { preferencesRouter } = await import('../src/routes/preferences');
   const app = express();
-  app.use(express.json({ limit: '1mb' }));
+  installJsonBody(app);
   app.use('/v1/preferences', preferencesRouter);
   router = createServer(app);
   url = await listen(router);

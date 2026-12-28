@@ -268,6 +268,18 @@ test('invalid field types are 400', async () => {
   }
 });
 
+test('a body that is not JSON is 400, a body over 1 MB is 413, nothing stored', async () => {
+  const raw = (body: string) => fetch(`${url}/v1/send`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body,
+  }).then(async (r) => [r.status, ((await r.json()) as any).error]);
+  const sized = (bytes: number) => JSON.stringify({ payload: 'x'.repeat(bytes - '{"payload":""}'.length) });
+
+  assert.deepEqual(await raw('{"version": "1.0",'), [400, 'INVALID_JSON']);
+  assert.deepEqual(await raw(sized(1024 * 1024 + 1)), [413, 'ENVELOPE_TOO_LARGE']);
+  assert.deepEqual(await raw(sized(1024 * 1024)), [400, 'INVALID_VERSION'], 'exactly 1 MB is read');
+  assert.equal(db.messages.size, 0, 'nothing stored');
+});
+
 test('requests with an invalid body count toward the per-IP limit', async () => {
   const router = await startRouter();
   const invalid = { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{' };
