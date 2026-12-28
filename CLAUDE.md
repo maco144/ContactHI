@@ -101,6 +101,13 @@ npm run lint           # eslint
   address with TLS still checking the name, follows no redirect and never reads the answer's body.
   Every failure before an answer is `WEBHOOK_FAILED` to the sender; the reason is only logged
 
+### Delivery receipts (services/receipt.ts, sdk/src/receipt.ts)
+- A delivered `/v1/send` answer carries a `receipt` signed with `ROUTER_RECEIPT_KEY`: envelope hash,
+  hash of the signed preference record, `decision`, the matched rule, channel, `issued_at`. No
+  receipt on refusal, on failed delivery, or without the key. `/v1/health` shows `registry.receipt_did`
+- The receipt shows the matched rule only, and without its `blocklist` (it names other senders)
+- `verifyReceipt` in the SDK checks it offline against a `router_did` the caller trusts
+
 ### Rule Matching Priority (services/preferences.ts)
 1. Exact `sender_type` + exact `intent`
 2. Exact `sender_type` + `any` intent
@@ -224,6 +231,7 @@ returns 409 `DUPLICATE_MESSAGE` without delivering or touching the first ack.
 | `SPACETIMEDB_URL` | `http://localhost:3000` | |
 | `SPACETIMEDB_DB` | `contacthi` | |
 | `SPACETIMEDB_TOKEN` | — | **Required** — this router's identity token; the identity must be in `authorized_routers` |
+| `ROUTER_RECEIPT_KEY` | — | Hex Ed25519 private key that signs delivery receipts; unset means no receipts, malformed stops startup |
 | `NULLCONE_URL` | `https://nullcone.example.com` | Fails open if unavailable |
 | `FCM_KEY` | — | Firebase push (optional) |
 | `TWILIO_ACCOUNT_SID/AUTH_TOKEN/FROM` | — | SMS (optional) |
@@ -330,7 +338,7 @@ The form on chi.contact posts to `/api/contact`, which the web server passes to 
 - `scripts/test-spacetime.sh` runs the module and the router against a throwaway local
   engine: caller checks on every reducer and procedure, table access, send → status → inbox. Run it when you
   change either side; a new reducer or procedure must be added to its `CALLS` or `PROCEDURES` list or it fails
-- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 73 tests):
+- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 80 tests):
   `consent.test.ts` runs a real router process against a fake SpacetimeDB (`fakeSpacetime.ts`);
   `preferences.test.ts` checks registration and the meaning of every rule;
   `send.test.ts` checks sender signatures on `/v1/send` with envelopes from the SDK;
@@ -338,5 +346,6 @@ The form on chi.contact posts to `/api/contact`, which the web server passes to 
   `cache.test.ts` checks that `TtlCache` stays at its cap;
   `nullcone.test.ts` checks how long and how many threat-feed answers are remembered;
   `inbox.test.ts` checks who may read an inbox, also through the SDK;
-  `webhook.test.ts` checks which webhook addresses are refused (TLS fixture in `tests/fixtures/`)
+  `webhook.test.ts` checks which webhook addresses are refused (TLS fixture in `tests/fixtures/`);
+  `receipt.test.ts` checks delivery receipts with the SDK's `verifyReceipt`
 - All SDK tests mock the router's HTTP answers

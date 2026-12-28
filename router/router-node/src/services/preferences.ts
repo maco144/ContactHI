@@ -1,6 +1,7 @@
 import { VALID_ENTITY_TYPES, VALID_INTENT_CLASSES } from '../middleware/validate';
 import { isSenderDid, isSignedBy } from '../middleware/verifySender';
 import { getPreferenceRecord } from './spacetime';
+import { Consent, hashOf } from './receipt';
 
 /**
  * Consent: a recipient's preferences are one JSON record, signed with the key in
@@ -161,6 +162,8 @@ export type PermissionResult =
       allowed_channels: string[];
       rate_limit?: RateLimitPolicy;
       webhook_url?: string;
+      /** What a delivery receipt says about this decision. */
+      consent: Consent;
     };
 
 const refuse = (reason: string): PermissionResult => ({ granted: false, reason });
@@ -190,18 +193,26 @@ function applyRules(
   intentClass: string
 ): PermissionResult {
   const { recipient_did, webhook_url } = record;
+  const preferences_hash = hashOf(record);
   if (record.blocklist?.includes(sender_did)) return refuse('SENDER_GLOBALLY_BLOCKED');
 
   const rule = findRule(record.rules, sender_type, intentClass);
   if (!rule) {
     if (record.default_policy !== 'allow') return refuse('NO_MATCHING_RULE_DEFAULT_BLOCK');
-    return { granted: true, reason: 'DEFAULT_ALLOW', recipient_did, allowed_channels: ['agent-inbox'] };
+    return {
+      granted: true, reason: 'DEFAULT_ALLOW', recipient_did, allowed_channels: ['agent-inbox'],
+      consent: { preferences_hash, decision: 'DEFAULT_ALLOW' },
+    };
   }
   if (rule.blocklist?.includes(sender_did)) return refuse('SENDER_RULE_BLOCKED');
   if (rule.time_window && !isWithin(rule.time_window, new Date())) return refuse('OUTSIDE_TIME_WINDOW');
 
+  const { blocklist, ...shown } = rule; // it names other senders
   const { allowed_channels, rate_limit } = rule;
-  return { granted: true, reason: 'RULE_MATCH', recipient_did, allowed_channels, rate_limit, webhook_url };
+  return {
+    granted: true, reason: 'RULE_MATCH', recipient_did, allowed_channels, rate_limit, webhook_url,
+    consent: { preferences_hash, decision: 'RULE_MATCH', rule: shown },
+  };
 }
 
 const LOOKUP_FRESH_MS = 5 * 60_000;

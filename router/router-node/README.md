@@ -46,6 +46,7 @@ The server starts on port 3001 by default. `npm test` runs the SDK in `../../sdk
 | `SPACETIMEDB_URL` | `http://localhost:3000` | SpacetimeDB server URL |
 | `SPACETIMEDB_DB` | `contacthi` | SpacetimeDB database name |
 | `SPACETIMEDB_TOKEN` | _(required)_ | This router's SpacetimeDB identity token — see [Connecting to SpacetimeDB](#connecting-to-spacetimedb) |
+| `ROUTER_RECEIPT_KEY` | _(none)_ | Hex Ed25519 private key (64 hex characters) that signs delivery receipts (protocol-spec.md §7.8). Unset: no receipts. A malformed key stops the router at startup. A secret |
 | `NULLCONE_URL` | `https://nullcone.example.com` | Nullcone threat feed API base URL |
 | `FCM_KEY` | _(optional)_ | Firebase Cloud Messaging server key (enables push) |
 | `TWILIO_ACCOUNT_SID` | _(optional)_ | Twilio account SID (enables SMS) |

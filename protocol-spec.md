@@ -549,7 +549,8 @@ Body: The CHI/1.0 message envelope (see Section 6.1).
 {
   "message_id": "<uuid>",
   "status": "delivered|pending|failed",
-  "channel": "<channel used, when delivered>"
+  "channel": "<channel used, when delivered>",
+  "receipt": { "...": "when delivered and the router has a receipt key, see §7.8" }
 }
 ```
 
@@ -663,12 +664,14 @@ Router health check.
 {
   "status": "ok",
   "version": "1.0",
-  "registry": {"consent_enforcement": "router|unverified"},
+  "registry": {"consent_enforcement": "router|unverified", "receipt_did": "did:chi:<key>|null"},
   "spacetimedb_connected": true,
   "nullcone_feed_fresh": true,
   "uptime_seconds": 86400
 }
 ```
+
+`receipt_did` is the key that signs this router's delivery receipts (§7.8), or `null` when it issues none.
 
 `consent_enforcement` is `router` when this router could look up preferences recently, else `unverified`. A router MUST NOT claim that preferences are enforced on-chain.
 
@@ -737,6 +740,30 @@ The router tries the permitted channels in the order the matched rule lists them
 ### 7.7 Stateless Content Handling
 
 Routers MUST NOT store message content. The envelope payload is held in memory only for the duration of delivery. After writing the ack, the payload is discarded. Routers store only message IDs, status, and metadata in the ack table.
+
+### 7.8 Delivery Receipts
+
+When a router delivered a message (`status: "delivered"`) and has a receipt key, the `/v1/send` answer carries a `receipt` that the router signed with that key. A refused message, and one whose delivery failed, gets none.
+
+```json
+{
+  "action": "receipt.delivery",
+  "router_did": "did:chi:<router's Ed25519 public key>",
+  "message_id": "<uuid>",
+  "recipient_did": "did:chi:<recipient public key>",
+  "envelope_hash": "<hex SHA-256 of the envelope as sent, with its signature>",
+  "preferences_hash": "<hex SHA-256 of the recipient's signed record, with its signature>",
+  "decision": "RULE_MATCH|DEFAULT_ALLOW",
+  "rule": { "sender_type": "AA", "intent": "inform", "allowed_channels": ["agent-inbox"] },
+  "channel": "agent-inbox",
+  "issued_at": 1767000000000,
+  "signature": "<hex Ed25519 signature by router_did>"
+}
+```
+
+- Both hashes are over the canonical JSON (§6.6) of the whole signed object. The signature is over every receipt field but `signature`, like an envelope.
+- `rule` is the rule that matched, without its `blocklist`, which names other senders. It is absent for `DEFAULT_ALLOW`. No other part of the record is shown; `preferences_hash` lets someone who holds the record confirm which one it was.
+- To check a receipt, compare `router_did` with the router's `registry.receipt_did` from a time you trust it, check the signature, and hash the envelope you sent. The SDK's `verifyReceipt` does this offline. A receipt says what this router decided and signed; it is not proof that the recipient read the message.
 
 ---
 

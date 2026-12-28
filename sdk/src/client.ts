@@ -16,6 +16,8 @@ import type {
   Priority,
   MessageStatus,
   DeliveryAck,
+  DeliveryReceipt,
+  ChiEnvelope,
   PermissionResult,
   RouterSendResponse,
   RouterStatusResponse,
@@ -87,7 +89,8 @@ export class ChiClient {
    * - Signs it with the configured private key
    * - POSTs it to the router's /v1/send endpoint
    *
-   * @returns message_id and initial status from the router
+   * @returns message_id and initial status from the router, the signed envelope
+   *          and, when the router gave one, its delivery receipt
    * @throws ConfigError if sender_did or private_key is not configured
    * @throws SignatureError if private_key is not the key in sender_did
    * @throws RouterError if the router returns a non-2xx response
@@ -101,7 +104,14 @@ export class ChiClient {
     priority?: Priority
     ttl?: number
     reply_to?: string
-  }): Promise<{ message_id: string; status: MessageStatus }> {
+  }): Promise<{
+    message_id: string
+    status: MessageStatus
+    /** What was sent, to check `receipt` against with `verifyReceipt` */
+    envelope: ChiEnvelope
+    /** Signed by the router when it delivered the message and has a receipt key */
+    receipt?: DeliveryReceipt
+  }> {
     const sender_did = this._requireSenderDID()
     const sender_type = this.config.sender_type ?? 'US'
     if (!this.config.private_key) throw new ConfigError('private_key')
@@ -143,6 +153,8 @@ export class ChiClient {
     return {
       message_id: data.message_id,
       status: data.status,
+      envelope,
+      ...(data.receipt && { receipt: data.receipt }),
     }
   }
 

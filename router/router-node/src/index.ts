@@ -10,6 +10,7 @@ import { preferencesRouter } from './routes/preferences';
 import { installRateLimit } from './middleware/rateLimit';
 import { installJsonBody } from './middleware/jsonBody';
 import { registerNode, startHeartbeat, startExpirySweep } from './services/spacetime';
+import { receiptDid } from './services/receipt';
 
 const app = express();
 
@@ -99,8 +100,21 @@ function assertSpacetimeToken(): void {
   process.exit(1);
 }
 
+/** A bad key stops the router; no key means no receipts. */
+function checkReceiptKey(): void {
+  let did: string | null;
+  try {
+    did = receiptDid();
+  } catch (err) {
+    console.error(`[startup] ${(err as Error).message}. Refusing to start.`);
+    process.exit(1);
+  }
+  console.log(did ? `[startup] Signing delivery receipts as ${did}` : '[startup] ROUTER_RECEIPT_KEY is not set: no delivery receipts');
+}
+
 async function main() {
   assertSpacetimeToken();
+  checkReceiptKey();
 
   // Register this node with SpacetimeDB on startup
   try {
