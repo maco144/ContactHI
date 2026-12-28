@@ -1,6 +1,7 @@
 import express from 'express';
 import { config } from './config';
 import { healthRouter } from './routes/health';
+import { readyRouter } from './routes/ready';
 import { sendRouter } from './routes/send';
 import { statusRouter } from './routes/status';
 import { checkPermissionRouter } from './routes/checkPermission';
@@ -20,6 +21,7 @@ app.use(express.json({ limit: '1mb' }));
 
 // Routes
 app.use('/v1/health', healthRouter);
+app.use('/v1/ready', readyRouter);
 app.use('/v1/send', sendRouter);
 app.use('/v1/status', statusRouter);
 app.use('/v1/check-permission', checkPermissionRouter);
@@ -59,6 +61,7 @@ h1{color:#ffb000;font-size:1.4rem;margin-bottom:.4rem}
   <div class="row"><span class="k">status</span><span class="v">operational</span></div>
   <div class="row"><span class="k">protocol</span><span class="v">CHI/1.0-draft</span></div>
   <div class="row"><span class="k">health</span><span class="v"><a href="/v1/health" style="color:#00ff41">/v1/health</a></span></div>
+  <div class="row"><span class="k">ready</span><span class="v"><a href="/v1/ready" style="color:#00ff41">/v1/ready</a></span></div>
   <div class="row"><span class="k">send endpoint</span><span class="v">POST /v1/send</span></div>
   <div class="row"><span class="k">status endpoint</span><span class="v">GET /v1/status/:id</span></div>
   <div class="row"><span class="k">permission check</span><span class="v">POST /v1/check-permission</span></div>

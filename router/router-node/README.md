@@ -342,6 +342,12 @@ curl -s https://chi.delivery/v1/inbox/list -H 'content-type: application/json' -
 
 ---
 
+### GET /v1/ready
+
+For an uptime alarm. `200 {"status":"ready"}` only when this router reached SpacetimeDB just now with its token (a read, nothing is written). Otherwise `503 {"status":"unavailable","error":"SPACETIMEDB_UNAVAILABLE"}`; the reason is only logged. It does not send a message: `scripts/probe.sh` does.
+
+---
+
 ### GET /v1/health
 
 Node health check and capability advertisement. Used by the router federation for node discovery and load balancing.

@@ -243,6 +243,27 @@ test('a lookup that fails: 503, nothing stored, and health stops claiming', asyn
   }
 });
 
+const ready = async (at = url) => {
+  const res = await fetch(`${at}/v1/ready`);
+  return [res.status, ((await res.json()) as any).status];
+};
+
+test('ready: 200 only while the database answers this router', async () => {
+  assert.deepEqual(await ready(), [200, 'ready']);
+  for (const answer of [
+    [500, 'broken'], [404, 'no such procedure'], [200, '[1,"not an authorized router"]'], [200, ''], 'silent',
+  ] as Array<[number, string] | 'silent'>) {
+    db.broken.get_preferences = answer;
+    assert.deepEqual(await ready(), [503, 'unavailable'], JSON.stringify(answer));
+  }
+  db.broken = {};
+  assert.deepEqual(await ready(), [200, 'ready']);
+  // No database at all: health still says ok, ready does not.
+  const down = await startRouter({ SPACETIMEDB_URL: `http://127.0.0.1:${await freePort()}` });
+  assert.equal((await fetch(`${down}/v1/health`)).status, 200);
+  assert.deepEqual(await ready(down), [503, 'unavailable']);
+});
+
 test('a rate-limit count that fails: 503, nothing stored', async () => {
   await register(allowPerWindow(5, 60));
   for (const answer of [[500, 'broken'], [200, '[1,"refused"]'], [200, '[0,"x"]'], [200, '[0,null]'], [200, '[0]']] as Array<[number, string]>) {

@@ -672,6 +672,10 @@ Router health check.
 
 `consent_enforcement` is `router` when this router could look up preferences recently, else `unverified`. A router MUST NOT claim that preferences are enforced on-chain.
 
+#### GET /v1/ready
+
+Router readiness. `200 {"status": "ready"}` only when the router reached its shared state (SpacetimeDB) while answering this request; otherwise `503 {"status": "unavailable", "error": "SPACETIMEDB_UNAVAILABLE"}`. Unlike `/v1/health`, it MUST NOT answer 200 from process liveness alone.
+
 ### 7.4 Federation via SpacetimeDB
 
 Router nodes share ack state via SpacetimeDB subscription tables. This allows senders to check delivery status through any router, not just the one they submitted to.

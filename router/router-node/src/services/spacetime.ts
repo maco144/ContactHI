@@ -322,6 +322,14 @@ export async function getPreferenceRecord(recipient_did: string): Promise<string
   return record;
 }
 
+/**
+ * Throws unless this router can use the database: a read through a procedure,
+ * which answers only authorized routers. The DID holds no key, so no record.
+ */
+export async function reachSpacetime(): Promise<void> {
+  await getPreferenceRecord('did:chi:ready-check');
+}
+
 /** Record a verified request's signature. False when it was used before. */
 export function useRequest(signature: string): Promise<boolean> {
   return callProcedure('use_request', [signature]);
