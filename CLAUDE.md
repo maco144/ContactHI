@@ -176,6 +176,7 @@ Router tries channels in the order declared in the recipient's preference rules.
 | `POST` | `/v1/inbox/list` | A recipient lists its own agent inbox (signed) |
 | `POST` | `/v1/inbox/read` | A recipient marks one message read (signed) |
 | `GET` | `/v1/health` | Node health + capabilities |
+| `GET` | `/v1/ready` | 200 only if this router can use SpacetimeDB now, else 503 |
 | `GET` | `/` | Root info page |
 
 `/v1/check-permission` takes `{sender_did, sender_type, recipient_did, intent}` and
@@ -300,7 +301,8 @@ the router first. Images built before
 
 ⚠️ **A 200 from `/v1/health` does not mean the router works.** It reports process liveness
 only and queries no database. Between 2026-03-13 and 2026-09-01 it
-returned `"status":"ok"` while every write 404'd. Smoke-test the real path instead:
+returned `"status":"ok"` while every write 404'd. `/v1/ready` does reach the database (a read
+through `get_preferences`, so it also fails when the token is not authorized), but sends nothing. Smoke-test the real path instead:
 `POST /v1/send` → expect `202 delivered` → `GET /v1/status/{id}` → expect `delivered` with
 a non-null `channel_used`. `scripts/diagnose.sh` does exactly that through the public URL,
 plus container state, SpacetimeDB heartbeat age, advertised endpoint and 24h log errors.
@@ -327,7 +329,7 @@ The form on chi.contact posts to `/api/contact`, which the web server passes to 
 - `scripts/test-spacetime.sh` runs the module and the router against a throwaway local
   engine: caller checks on every reducer and procedure, table access, send → status → inbox. Run it when you
   change either side; a new reducer or procedure must be added to its `CALLS` or `PROCEDURES` list or it fails
-- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 72 tests):
+- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 73 tests):
   `consent.test.ts` runs a real router process against a fake SpacetimeDB (`fakeSpacetime.ts`);
   `preferences.test.ts` checks registration and the meaning of every rule;
   `send.test.ts` checks sender signatures on `/v1/send` with envelopes from the SDK;

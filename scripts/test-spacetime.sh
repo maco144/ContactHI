@@ -81,6 +81,7 @@ export SPACETIMEDB_URL="$STDB" SPACETIMEDB_DB=contacthi SPACETIMEDB_TOKEN="$ROUT
 env PORT="$CHI_PORT" NODE_ENDPOINT_URL="$CHI" NULLCONE_URL=http://127.0.0.1:9 \
   node router/router-node/dist/index.js >"$TMP/router.log" 2>&1 & PIDS+=($!)
 wait_for "$CHI/v1/health"
+check "ready" 200 "$(curl -s -o /dev/null -w '%{http_code}' "$CHI/v1/ready")"
 for who in sender to reader; do new_key "$TMP/$who.pem"; done
 SENDER=$(key_did "$TMP/sender.pem") TO=$(key_did "$TMP/to.pem") READER=$(key_did "$TMP/reader.pem")
 prefs() { # key file, default_policy, created_at, rules → HTTP code
