@@ -18,6 +18,10 @@ export function installJsonBody(app: express.Express): void {
     if (err?.type === 'entity.too.large') {
       return res.status(413).json({ error: 'ENVELOPE_TOO_LARGE', message: `The request body is over ${BODY_LIMIT}.` });
     }
+    // Other body-parser refusals (unknown Content-Encoding or charset, aborted upload) keep their 4xx.
+    if (err?.expose && err.status >= 400 && err.status < 500) {
+      return res.status(err.status).json({ error: 'INVALID_BODY', message: err.message });
+    }
     next(err);
   }) as express.ErrorRequestHandler);
 }

@@ -886,6 +886,7 @@ All error codes are returned as strings in the `error` field of error responses.
 | `CLOCK_SKEW` | 400 | `created_at` is more than 5 minutes from the router's current time, in either direction. |
 | `DUPLICATE_MESSAGE` | 409 | The `message_id` was used before. The message is not delivered and the first one keeps its status. |
 | `INVALID_JSON` | 400 | The request body is not valid JSON. |
+| `INVALID_BODY` | 4xx | The request body could not be read otherwise, for example an unknown `Content-Encoding` (415). |
 | `ENVELOPE_TOO_LARGE` | 413 | The request body is over 1 MB, the limit in Section 6.5. |
 | `VERSION_UNSUPPORTED` | 400 | The `chi` field specifies a version this router does not support. |
 | `REGISTRY_UNAVAILABLE` | 503 | The recipient's preferences, or in a permission check the rate-limit count, could not be read. Router MUST NOT route without them. |

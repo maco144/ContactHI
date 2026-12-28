@@ -268,7 +268,7 @@ test('invalid field types are 400', async () => {
   }
 });
 
-test('a body that is not JSON is 400, a body over 1 MB is 413, nothing stored', async () => {
+test('a body that is not JSON is 400, a body over 1 MB is 413, another unreadable body keeps its 4xx', async () => {
   const raw = (body: string) => fetch(`${url}/v1/send`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body,
   }).then(async (r) => [r.status, ((await r.json()) as any).error]);
@@ -277,6 +277,10 @@ test('a body that is not JSON is 400, a body over 1 MB is 413, nothing stored', 
   assert.deepEqual(await raw('{"version": "1.0",'), [400, 'INVALID_JSON']);
   assert.deepEqual(await raw(sized(1024 * 1024 + 1)), [413, 'ENVELOPE_TOO_LARGE']);
   assert.deepEqual(await raw(sized(1024 * 1024)), [400, 'INVALID_VERSION'], 'exactly 1 MB is read');
+  const brotli = await fetch(`${url}/v1/send`, {
+    method: 'POST', headers: { 'content-type': 'application/json', 'content-encoding': 'br' }, body: '{}',
+  });
+  assert.deepEqual([brotli.status, ((await brotli.json()) as any).error], [415, 'INVALID_BODY']);
   assert.equal(db.messages.size, 0, 'nothing stored');
 });
 
