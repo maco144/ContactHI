@@ -270,6 +270,20 @@ export async function countMessagesInWindow(
 }
 
 /**
+ * A sender's plan (null: none, the free plan) and its delivered messages in
+ * the current UTC month, counted by the module when an ack turns `delivered`.
+ */
+export async function getSenderMonth(sender_did: string): Promise<{ plan: string | null; delivered: number }> {
+  // Positional, in the order of `SenderMonth` in lib.rs.
+  const answer = await callProcedure<unknown>('sender_month', [sender_did]);
+  const [plan, delivered] = Array.isArray(answer) ? [unwrapOption(answer[0]), answer[1]] : [];
+  if ((plan !== null && typeof plan !== 'string') || !Number.isSafeInteger(delivered)) {
+    throw new Error('SpacetimeDB sender_month: unexpected answer');
+  }
+  return { plan: plan as string | null, delivered: delivered as number };
+}
+
+/**
  * Register this router node with SpacetimeDB.
  * Called on startup and periodically as a heartbeat.
  */

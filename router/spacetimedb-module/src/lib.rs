@@ -4,7 +4,7 @@
 //!
 //! Callers: every reducer and procedure requires the caller's identity to be a
 //! row in `authorized_routers`. Tables holding message, inbox, preference or
-//! authorisation data are private; `acks` and `router_nodes` are `public`.
+//! authorisation, plan or usage data are private; `acks` and `router_nodes` are `public`.
 //!
 //! Publish:
 //!   spacetime publish contacthi --server http://localhost:3000
@@ -160,6 +160,34 @@ pub struct AgentInboxEntry {
     pub read: bool,
 }
 
+/// Delivered messages per sender per calendar month (UTC, by the router's clock
+/// when the ack turned `delivered`). Each message counts once, on its first
+/// `delivered`; a failed one does not count, so a retry with a new message_id
+/// counts once in all. Recipients are never counted.
+#[spacetimedb::table(name = "sender_usage", accessor = sender_usage)]
+pub struct SenderUsage {
+    /// `<month>/<sender_did>`, from `usage_key`
+    #[primary_key]
+    pub key: String,
+    /// `did:chi:<Ed25519 public key>`, as the router verified it
+    pub sender_did: String,
+    /// YYYYMM, e.g. 202612
+    pub month: u32,
+    pub delivered: u64,
+}
+
+/// A sender's plan. The router knows each plan's monthly allowance; a sender
+/// with no row is on the free plan. Written by the database owner through SQL,
+/// like `authorized_routers`: no reducer lets a sender change its own plan.
+///
+///   spacetime sql --server local contacthi "INSERT INTO sender_plans (sender_did, plan) VALUES ('did:chi:…', 'pro')"
+#[spacetimedb::table(name = "sender_plans", accessor = sender_plans)]
+pub struct SenderPlan {
+    #[primary_key]
+    pub sender_did: String,
+    pub plan: String,
+}
+
 /// Signatures of inbox requests that were already used, so none works twice.
 /// Shared by all routers; `expire_messages` removes old rows.
 #[spacetimedb::table(name = "used_requests", accessor = used_requests)]
@@ -179,6 +207,14 @@ const USED_REQUEST_KEEP_MS: u64 = 60 * 60 * 1_000;
 const INBOX_PAGE_ENTRIES: usize = 50;
 const INBOX_PAGE_BYTES: usize = 1024 * 1024;
 
+/// One sender's plan (`None`: no row, the free plan) and its delivered
+/// messages in the current month.
+#[derive(SpacetimeType)]
+pub struct SenderMonth {
+    pub plan: Option<String>,
+    pub delivered: u64,
+}
+
 #[derive(SpacetimeType)]
 pub struct InboxPage {
     pub entries: Vec<AgentInboxEntry>,
@@ -193,6 +229,39 @@ fn now_ms(ctx: &ReducerContext) -> u64 {
     // SpacetimeDB Timestamp is microseconds since epoch; convert to ms.
     let micros: i64 = ctx.timestamp.to_micros_since_unix_epoch();
     (micros / 1_000) as u64
+}
+
+/// The UTC calendar month that holds `ms`, as YYYYMM.
+fn month_of(ms: u64) -> u32 {
+    // Days since 1970-01-01 to a civil date (Howard Hinnant's `civil_from_days`).
+    let z = (ms / 86_400_000) as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + if month <= 2 { 1 } else { 0 };
+    (year * 100 + month) as u32
+}
+
+fn usage_key(month: u32, sender_did: &str) -> String {
+    format!("{}/{}", month, sender_did)
+}
+
+/// Count one delivered message for `sender_did` in the month that holds `ts`.
+fn count_delivered(ctx: &ReducerContext, sender_did: String, ts: u64) {
+    let month = month_of(ts);
+    let key = usage_key(month, &sender_did);
+    let usage = ctx.db.sender_usage();
+    match usage.key().find(&key) {
+        Some(row) => {
+            usage.key().update(SenderUsage { delivered: row.delivered + 1, ..row });
+        }
+        None => {
+            usage.insert(SenderUsage { key, sender_did, month, delivered: 1 });
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -380,6 +449,12 @@ pub fn update_ack(
     // Stamp the appropriate timestamp based on the new status.
     match status.as_str() {
         "delivered" => {
+            // Only the first `delivered` of a message counts.
+            if ack.delivered_at.is_none() {
+                if let Some(message) = ctx.db.messages().message_id().find(&message_id) {
+                    count_delivered(ctx, message.sender_did, ts);
+                }
+            }
             ack.delivered_at = Some(ts);
             if let Some(ch) = channel_used {
                 ack.channel_used = Some(ch);
@@ -618,6 +693,19 @@ pub fn count_messages_since(
     })
 }
 
+/// A sender's plan and its delivered messages this month, for the allowance.
+#[spacetimedb::procedure]
+pub fn sender_month(ctx: &mut ProcedureContext, sender_did: String) -> Result<SenderMonth, String> {
+    ctx.try_with_tx(|tx| {
+        require_router(tx)?;
+        let key = usage_key(month_of(now_ms(tx)), &sender_did);
+        Ok(SenderMonth {
+            plan: tx.db.sender_plans().sender_did().find(&sender_did).map(|p| p.plan),
+            delivered: tx.db.sender_usage().key().find(&key).map_or(0, |u| u.delivered),
+        })
+    })
+}
+
 /// Store a preference record the router has verified. `false` means the stored
 /// record is as new or newer, and stays: an old record cannot be replayed.
 #[spacetimedb::procedure]
@@ -728,4 +816,19 @@ pub fn mark_inbox_read(
         }
         Ok(true)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::month_of;
+
+    #[test]
+    fn month_of_utc_boundaries() {
+        assert_eq!(month_of(0), 197001);
+        assert_eq!(month_of(951_782_400_000), 200002); // 2000-02-29 00:00
+        assert_eq!(month_of(951_868_799_999), 200002); // 2000-02-29 23:59:59.999
+        assert_eq!(month_of(951_868_800_000), 200003); // 2000-03-01
+        assert_eq!(month_of(1_798_761_599_999), 202612); // 2026-12-31 23:59:59.999
+        assert_eq!(month_of(1_798_761_600_000), 202701); // 2027-01-01
+    }
 }

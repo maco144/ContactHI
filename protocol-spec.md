@@ -880,6 +880,7 @@ All error codes are returned as strings in the `error` field of error responses.
 | `SENDER_PROOF_INVALID` | 400 | Planned (Section 4.4). The ZK proof in `sender.proof` failed verification. The sender cannot prove their claimed entity type. |
 | `SENDER_BLOCKLISTED` | 403 | The sender's DID or IP appears in the Nullcone threat feed. |
 | `RATE_LIMIT_EXCEEDED` | 429 | The sender has exceeded the rate limit configured by the recipient for this rule. Includes `retry_after` field. |
+| `ALLOWANCE_EXCEEDED` | 429 | Only on a router that limits senders by plan: the sender's plan covers no more delivered messages this calendar month (UTC). Includes `retry_after`, the seconds until the next month. Recipients are never limited by plan. |
 | `TTL_EXPIRED` | 400 | The message TTL elapsed before delivery was possible. |
 | `CHANNEL_UNAVAILABLE` | 503 | No permitted delivery channel is currently available or reachable. |
 | `ENVELOPE_INVALID` | 400 | The envelope is missing required fields or has malformed values. |

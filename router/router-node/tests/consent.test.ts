@@ -121,6 +121,8 @@ beforeEach(() => {
   db.messages.clear();
   db.inbox = [];
   db.broken = {};
+  db.plans.clear();
+  db.delivered.clear();
 });
 after(async () => {
   routers.forEach((router) => router.kill());
@@ -324,4 +326,68 @@ test('a webhook to an internal address fails and the next channel is tried, with
   await register(via(['webhook']));
   const only = await ask(reader);
   assert.deepEqual([only.send.status, only.send.body.status, only.send.body.delivery_error], [202, 'pending', 'WEBHOOK_FAILED']);
+});
+
+test('allowances off (the default): no plan or count is read, however much was delivered', async () => {
+  await register(ALLOW_AA);
+  db.delivered.set(sender, 1_000_000);
+  db.broken.sender_month = [500, 'must not be asked'];
+  const { check, send, calls } = await ask(reader);
+  assert.deepEqual([check.body.allowed, 'allowance' in check.body], [true, false]);
+  assert.deepEqual([send.status, send.body.status], [202, 'delivered']);
+  assert.ok(!calls.includes('sender_month'));
+});
+
+test('allowances on: delivered messages count per sender and plan, recipients are never asked', async () => {
+  const billed = await startRouter({ SENDER_ALLOWANCES: 'on' });
+  await register(ALLOW_AA);
+  const question = { sender_did: sender, sender_type: 'AA', recipient_did: reader, intent: 'inform.test' };
+  const sendVia = async (message_id = `a${nextId++}`) => post(`${billed}/v1/send`, await signEnvelope({
+    ...question, version: '1.0', message_id, payload: 'hi', payload_type: 'text/plain',
+    created_at: Date.now(), ttl_seconds: 300,
+  } as any, KEY));
+  const checkVia = () => post(`${billed}/v1/check-permission`, question);
+
+  // One delivered message counts once; a repeated message_id is refused and does not count.
+  assert.equal((await sendVia('once')).status, 202);
+  assert.equal((await sendVia('once')).status, 409);
+  assert.equal(db.delivered.get(sender), 1);
+  const first = await checkVia();
+  assert.deepEqual([first.body.allowed, first.body.allowance, first.body.allowance_remaining], [true, 1_000, 999]);
+
+  // No plan is the free plan; at its allowance the sender is refused, nothing stored.
+  db.delivered.set(sender, 1_000);
+  db.messages.clear();
+  const check = await checkVia();
+  assert.deepEqual([check.body.allowed, check.body.reason, check.body.allowed_channels], [false, 'ALLOWANCE_EXCEEDED', []]);
+  const refused = await sendVia();
+  assert.deepEqual([refused.status, refused.body.error, refused.body.allowance], [429, 'ALLOWANCE_EXCEEDED', 1_000]);
+  assert.equal(refused.headers.get('retry-after'), String(refused.body.retry_after));
+  assert.ok(refused.body.retry_after > 0 && refused.body.retry_after <= 31 * 86_400);
+  assert.equal(db.messages.size, 0, 'nothing stored');
+
+  // A plan the operator set raises it; an unknown plan is the free plan.
+  db.plans.set(sender, 'pro');
+  assert.equal((await sendVia()).status, 202);
+  db.plans.set(sender, 'no-such-plan');
+  assert.equal((await sendVia()).status, 429);
+
+  // A failed delivery does not count.
+  db.plans.set(sender, 'pro');
+  db.broken.write_agent_inbox = [500, 'broken'];
+  const before = db.delivered.get(sender);
+  assert.equal((await sendVia()).body.status, 'pending');
+  assert.equal(db.delivered.get(sender), before);
+  db.broken = {};
+
+  // A count that cannot be read refuses, and stores nothing.
+  db.messages.clear();
+  for (const answer of [[500, 'broken'], [200, '[1,"refused"]'], [200, '[0,[[1,[]],"x"]]'], [200, '[0,7]']] as Array<[number, string]>) {
+    db.broken.sender_month = answer;
+    assert.deepEqual([(await sendVia()).status, (await checkVia()).status], [503, 503], JSON.stringify(answer));
+  }
+  assert.equal(db.messages.size, 0, 'nothing stored');
+
+  // The recipient's own requests are free: registering works with the count broken.
+  await new ChiClient({ router_url: billed, private_key: READER_KEY }).preferences.set(ALLOW_AA); // throws if refused
 });

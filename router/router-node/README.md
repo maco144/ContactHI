@@ -46,6 +46,7 @@ The server starts on port 3001 by default. `npm test` runs the SDK in `../../sdk
 | `SPACETIMEDB_URL` | `http://localhost:3000` | SpacetimeDB server URL |
 | `SPACETIMEDB_DB` | `contacthi` | SpacetimeDB database name |
 | `SPACETIMEDB_TOKEN` | _(required)_ | This router's SpacetimeDB identity token — see [Connecting to SpacetimeDB](#connecting-to-spacetimedb) |
+| `SENDER_ALLOWANCES` | off | `on` refuses a sender whose plan's monthly allowance of delivered messages is used up (429 `ALLOWANCE_EXCEEDED`). Plans and allowances: `src/services/allowance.ts` |
 | `NULLCONE_URL` | `https://nullcone.example.com` | Nullcone threat feed API base URL |
 | `FCM_KEY` | _(optional)_ | Firebase Cloud Messaging server key (enables push) |
 | `TWILIO_ACCOUNT_SID` | _(optional)_ | Twilio account SID (enables SMS) |
@@ -431,4 +432,13 @@ Senders can contact any router node — the node that accepts a message records 
 
 4. Set `SPACETIMEDB_URL`, `SPACETIMEDB_DB` and `SPACETIMEDB_TOKEN`, then start the router. It calls `register_node` on startup and begins submitting messages.
 
-The module accepts calls only from identities in `authorized_routers`. The `acks` and `router_nodes` tables are public, so any client can subscribe to delivery status or discover peers over WebSocket. `messages`, `message_threads`, `agent_inbox`, `used_requests`, `preferences` and `preference_cache` are private and readable only by the database owner.
+A sender's plan is a row in `sender_plans`; no row is the free plan. Only the owner writes it, as above:
+
+```bash
+spacetime sql --server local contacthi \
+  "INSERT INTO sender_plans (sender_did, plan) VALUES ('did:chi:<sender key>', 'pro')"
+```
+
+`sender_usage` counts each sender's delivered messages per UTC month, always; the router refuses on it only with `SENDER_ALLOWANCES=on`.
+
+The module accepts calls only from identities in `authorized_routers`. The `acks` and `router_nodes` tables are public, so any client can subscribe to delivery status or discover peers over WebSocket. `messages`, `message_threads`, `agent_inbox`, `used_requests`, `preferences`, `preference_cache`, `sender_usage` and `sender_plans` are private and readable only by the database owner.

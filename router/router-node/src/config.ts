@@ -11,6 +11,9 @@ export const config = {
   // This router's SpacetimeDB identity token. Its identity must be listed in the
   // module's `authorized_routers` table. A secret: never log it or serve it.
   spacetimedb_token: process.env.SPACETIMEDB_TOKEN || '',
+  // `on`: refuse a sender whose plan's monthly allowance of delivered messages
+  // is used up (services/allowance.ts). Anything else: no limit, as before.
+  sender_allowances: process.env.SENDER_ALLOWANCES === 'on',
   nullcone_url: process.env.NULLCONE_URL || 'https://nullcone.example.com',
   // Delivery channel configs
   fcm_key: process.env.FCM_KEY || '',

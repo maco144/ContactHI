@@ -5,6 +5,7 @@ import { checkSender } from '../services/nullcone';
 import { secondsUntilWindowEnds, submitMessage, SubmitResult, updateAck } from '../services/spacetime';
 import { deliver, Channel } from '../services/delivery';
 import { checkPermission } from '../services/preferences';
+import { checkAllowance, secondsUntilMonthEnds } from '../services/allowance';
 
 export const sendRouter = Router();
 
@@ -75,6 +76,34 @@ sendRouter.post('/', validateEnvelope, verifySender, async (req: Request, res: R
       error: 'SENDER_BLOCKLISTED',
       reason: threatResult.reason ?? 'Sender appears on Nullcone threat feed',
       threat_level: threatResult.threat_level,
+      message_id,
+    });
+  }
+
+  // ------------------------------------------------------------------
+  // Step 7b: The sender's monthly allowance, only when SENDER_ALLOWANCES=on
+  // ------------------------------------------------------------------
+  let allowance;
+  try {
+    allowance = await checkAllowance(sender_did);
+  } catch (err) {
+    console.error('[send] No allowance count:', err);
+    return res.status(503).json({
+      error: 'SPACETIMEDB_UNAVAILABLE',
+      message: 'Could not read this sender\'s monthly allowance. Try again shortly.',
+      message_id,
+    });
+  }
+  if (allowance && !allowance.allowed) {
+    const retryAfter = secondsUntilMonthEnds();
+    console.log(`[send] ALLOWANCE_EXCEEDED message_id=${message_id} sender=${sender_did} plan=${allowance.plan}`);
+    res.setHeader('Retry-After', retryAfter.toString());
+    return res.status(429).json({
+      error: 'ALLOWANCE_EXCEEDED',
+      message: `Your plan covers ${allowance.allowance} delivered message(s) per month.`,
+      allowance: allowance.allowance,
+      allowance_remaining: 0,
+      retry_after: retryAfter,
       message_id,
     });
   }

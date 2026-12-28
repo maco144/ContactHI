@@ -21,6 +21,11 @@ export class FakeSpacetime {
   messages = new Map<string, any[]>();
   /** write_agent_inbox arguments */
   inbox: any[][] = [];
+  /** sender_did → plan, as the operator writes `sender_plans` */
+  plans = new Map<string, string>();
+  /** sender_did → delivered messages this month; update_ack counts the first `delivered` */
+  delivered = new Map<string, number>();
+  private counted = new Set<string>();
   /** Function name (or `sql`) → [HTTP status, body], or 'silent', instead of the normal answer. */
   broken: Record<string, [number, string] | 'silent'> = {};
 
@@ -63,6 +68,18 @@ export class FakeSpacetime {
         if (args.length > 12 && this.count(args[1], args[3], args[13]) >= args[12]) return [530, 'rate limit exceeded'];
         this.messages.set(args[0], args);
         return [200, ''];
+      case 'update_ack': {
+        const message = this.messages.get(args[0]);
+        if (args[1] === 'delivered' && message && !this.counted.has(args[0])) {
+          this.counted.add(args[0]);
+          this.delivered.set(message[1], (this.delivered.get(message[1]) ?? 0) + 1);
+        }
+        return [200, ''];
+      }
+      case 'sender_month': {
+        const plan = this.plans.get(args[0]);
+        return ok([plan === undefined ? [1, []] : [0, plan], this.delivered.get(args[0]) ?? 0]);
+      }
       case 'write_agent_inbox':
         this.inbox.push(args);
         return [200, ''];

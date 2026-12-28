@@ -54,6 +54,7 @@ CALLS=( # every reducer, with well-formed arguments
 )
 PROCEDURES=( # every procedure; a refusal is HTTP 200 with [1, reason]
   'count_messages_since ["did:chi:a","did:chi:b",0]'
+  'sender_month ["did:chi:a"]'
   'put_preferences ["did:b","{}",1]'
   'get_preferences ["did:b"]'
   'use_request ["x"]'
@@ -111,6 +112,15 @@ check "status" "delivered agent-inbox" "$(curl -s "$CHI/v1/status/t1" | jq -r '"
 check "rate-limit count" 1 "$(node -e '
   require("./router/router-node/dist/services/spacetime.js")
     .countMessagesInWindow(process.argv[1], process.argv[2], 86400).then(console.log)' "$SENDER" "$TO")"
+check "delivered, counted once" '{"plan":null,"delivered":1}' "$(node -e '
+  require("./router/router-node/dist/services/spacetime.js")
+    .getSenderMonth(process.argv[1]).then((m) => console.log(JSON.stringify(m)))' "$SENDER")"
+check "an ack delivered again" 200 "$(post "$ROUTER" call/update_ack '["t1","delivered",{"none":[]},{"none":[]}]')"
+check "still counted once" "[0,[[1,[]],1]]" "$(post "$ROUTER" call/sender_month "[\"$SENDER\"]" >/dev/null; jq -c . "$TMP/out")"
+check "the operator sets a plan" 200 "$(post "$OWNER" sql "INSERT INTO sender_plans (sender_did, plan) VALUES ('$SENDER', 'pro')")"
+check "the plan is read" '{"plan":"pro","delivered":1}' "$(node -e '
+  require("./router/router-node/dist/services/spacetime.js")
+    .getSenderMonth(process.argv[1]).then((m) => console.log(JSON.stringify(m)))' "$SENDER")"
 
 echo "== inbox"
 check "the reader registers" 200 "$(prefs "$TMP/reader.pem" allow "$(date +%s%3N)")"
@@ -185,7 +195,7 @@ check "no ack for the refused" 3 "$(for i in $(seq 10); do curl -s -o /dev/null 
 check "repeated, limit used up" "409 DUPLICATE_MESSAGE" "$(send "${STORED%% *}" . "$LIMITED") $(jq -r .error "$TMP/sent")"
 
 echo "== table access"
-for t in messages message_threads agent_inbox used_requests preferences preference_cache authorized_routers; do
+for t in messages message_threads agent_inbox used_requests preferences preference_cache authorized_routers sender_usage sender_plans; do
   check "$t private" 400 "$(post "$OTHER" sql "SELECT * FROM $t")"
 done
 for t in acks router_nodes; do check "$t public" 200 "$(post "$OTHER" sql "SELECT * FROM $t")"; done
