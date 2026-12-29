@@ -752,18 +752,20 @@ When a router delivered a message (`status: "delivered"`) and has a receipt key,
   "message_id": "<uuid>",
   "recipient_did": "did:chi:<recipient public key>",
   "envelope_hash": "<hex SHA-256 of the envelope as sent, with its signature>",
-  "preferences_hash": "<hex SHA-256 of the recipient's signed record, with its signature>",
+  "preferences_hash": "<hex SHA-256 of {record, salt}>",
+  "preferences_salt": "<32 random bytes, hex>",
   "decision": "RULE_MATCH|DEFAULT_ALLOW",
-  "rule": { "sender_type": "AA", "intent": "inform", "allowed_channels": ["agent-inbox"] },
   "channel": "agent-inbox",
   "issued_at": 1767000000000,
   "signature": "<hex Ed25519 signature by router_did>"
 }
 ```
 
-- Both hashes are over the canonical JSON (§6.6) of the whole signed object. The signature is over every receipt field but `signature`, like an envelope.
-- `rule` is the rule that matched, without its `blocklist`, which names other senders. It is absent for `DEFAULT_ALLOW`. No other part of the record is shown; `preferences_hash` lets someone who holds the record confirm which one it was.
-- To check a receipt, compare `router_did` with the router's `registry.receipt_did` from a time you trust it, check the signature, and hash the envelope you sent. The SDK's `verifyReceipt` does this offline. A receipt says what this router decided and signed; it is not proof that the recipient read the message.
+- `envelope_hash` is over the canonical JSON (§6.6) of the envelope with its signature. `preferences_hash` is over the canonical JSON of `{"record": <the recipient's signed record>, "salt": <preferences_salt>}`. The signature is over every receipt field but `signature`, like an envelope.
+- No rule and no other part of the record is shown: a rule's hours, limits and blocklist would let a sender rebuild it. `decision` says only whether a rule allowed the message or the default did. The salt is new for every receipt, so receipts do not show whether two were decided by the same record; someone who holds the record can still confirm which one it was.
+- `router_did` names the key that signed the receipt; the key is in the DID, so it is also the key id. A router lists its current key in `registry.receipt_did` of `/v1/health`, and keys it signed with before in `registry.receipt_retired_dids`. A key that was leaked MUST NOT be listed there: receipts it signed can no longer be told from forgeries.
+- To check a receipt, compare `router_did` with the router's `/v1/health` from a time you trust it, check the signature, and hash the envelope you sent. The SDK's `verifyReceipt` does this offline.
+- **A receipt is not proof of consent.** It shows what this router decided, by its own reading of the record, and that it signed that. The router can be wrong or lie, and the receipt does not show that the record allowed the message, nor that the recipient read it.
 
 ---
 

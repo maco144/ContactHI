@@ -1,26 +1,24 @@
-import { createHash, createPrivateKey, createPublicKey, KeyObject, sign } from 'crypto';
+import { createHash, createPrivateKey, createPublicKey, KeyObject, randomBytes, sign } from 'crypto';
 import { config } from '../config';
-import { canonicalize } from '../middleware/verifySender';
+import { canonicalize, isSenderDid } from '../middleware/verifySender';
 import type { PreferenceRecord, PreferenceRule } from './preferences';
 
 /**
  * Delivery receipts (protocol-spec.md §7.8): after a delivery, this router signs
- * what it checked. The sender can verify a receipt offline with `verifyReceipt`
- * in the SDK. It names the one rule that allowed the message, and of the rest of
- * the recipient's record only its hash.
+ * what it decided. The sender can verify a receipt offline with `verifyReceipt`
+ * in the SDK. It shows the decision and the channel; of the recipient's record
+ * only a salted hash, so no rule, hour or limit can be read from it.
  */
 
 /** Part of what is signed, so no other signed message can pass for a receipt. */
 export const RECEIPT_ACTION = 'receipt.delivery' as const;
 
-/** The matched rule as a receipt shows it: without the blocklist, which names other senders. */
-export type ReceiptRule = Omit<PreferenceRule, 'blocklist'>;
-
 export interface Receipt {
-  /** SHA-256 of the recipient's signed record, canonical JSON with its signature. */
+  /** SHA-256 of `{record, salt}` in canonical JSON: the recipient's signed record and `preferences_salt`. */
   preferences_hash: string;
+  /** 32 random bytes, hex, new for every receipt: one record does not give two receipts the same hash. */
+  preferences_salt: string;
   decision: 'RULE_MATCH' | 'DEFAULT_ALLOW';
-  rule?: ReceiptRule;
   action: typeof RECEIPT_ACTION;
   router_did: string;
   message_id: string;
@@ -41,7 +39,8 @@ export function hashOf(value: unknown): string {
 const PKCS8_PREFIX = Buffer.from('302e020100300506032b657004220420', 'hex');
 
 /** The receipt key and its DID, or null when ROUTER_RECEIPT_KEY is unset. Throws when it is not a key. */
-export function loadReceiptKey(hex: string): { key: KeyObject; did: string } | null {
+export function loadReceiptKey(value: string): { key: KeyObject; did: string } | null {
+  const hex = value.trim();
   if (!hex) return null;
   if (!/^[0-9a-f]{64}$/i.test(hex)) throw new Error('ROUTER_RECEIPT_KEY must be 64 hex characters');
   const key = createPrivateKey({
@@ -59,8 +58,22 @@ function receiptSigner() {
   return signer;
 }
 
-/** This router's receipt DID, or null when it issues none. Throws when the key is malformed. */
+/**
+ * The DIDs of keys this router signed receipts with before (ROUTER_RECEIPT_RETIRED_DIDS,
+ * comma-separated public DIDs), so receipts from before a key change can still be
+ * checked. Throws when one is not a `did:chi:` key.
+ */
+export function retiredReceiptDids(): string[] {
+  const dids = config.receipt_retired_dids.split(',').map((d) => d.trim()).filter(Boolean);
+  for (const did of dids) {
+    if (!isSenderDid(did)) throw new Error(`ROUTER_RECEIPT_RETIRED_DIDS: ${JSON.stringify(did)} is not did:chi:<64 lowercase hex>`);
+  }
+  return dids;
+}
+
+/** This router's receipt DID, or null when it issues none. Throws when a key or retired DID is malformed. */
 export function checkReceiptKey(): string | null {
+  retiredReceiptDids();
   return receiptSigner()?.did ?? null;
 }
 
@@ -97,16 +110,17 @@ function signReceipt(
 ): Receipt | undefined {
   const s = receiptSigner();
   if (!s) return undefined;
-  const shown = rule && (({ blocklist, ...r }) => r)(rule); // a blocklist names other senders
+  const preferences_salt = randomBytes(32).toString('hex');
   const unsigned = {
     action: RECEIPT_ACTION,
     router_did: s.did,
     message_id: envelope.message_id,
     recipient_did: record.recipient_did,
     envelope_hash: hashOf(envelope),
-    preferences_hash: hashOf(record),
-    decision: shown ? ('RULE_MATCH' as const) : ('DEFAULT_ALLOW' as const),
-    ...(shown && { rule: shown }),
+    preferences_hash: hashOf({ record, salt: preferences_salt }),
+    preferences_salt,
+    // The rule itself is not shown: its hours and limits would let a sender rebuild the record.
+    decision: rule ? ('RULE_MATCH' as const) : ('DEFAULT_ALLOW' as const),
     channel,
     issued_at: Date.now(),
   };

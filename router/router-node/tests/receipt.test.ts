@@ -1,7 +1,7 @@
 /**
  * A delivered message gets a receipt signed by the router, which the SDK's
- * verifyReceipt checks offline. A refusal gets none, and a receipt shows only
- * the rule that matched.
+ * verifyReceipt checks offline. A refusal gets none, and a receipt shows no
+ * rule, hour or limit of the recipient's record.
  */
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -34,7 +34,11 @@ before(async () => {
   record = await signPreferences({
     default_policy: 'block',
     rules: [
-      { sender_type: 'AA', intent: 'inform', allowed_channels: ['agent-inbox'], blocklist: [BLOCKED] },
+      {
+        sender_type: 'AA', intent: 'inform', allowed_channels: ['agent-inbox'], blocklist: [BLOCKED],
+        time_window: { start_hour: 0, start_minute: 0, end_hour: 23, end_minute: 59 },
+        rate_limit: { count: 1000, period_seconds: 3600 },
+      },
       { sender_type: 'any', intent: 'escalate', allowed_channels: ['sms'] },
     ],
   }, RECIPIENT_KEY);
@@ -93,25 +97,50 @@ test('the receipt of a delivery verifies, with and without the record', async ()
   assert.ok(Math.abs(receipt.issued_at - Date.now()) < 60_000);
 });
 
-test('it shows the matched rule only, without its blocklist', async () => {
-  const { receipt } = await delivered();
-  assert.deepEqual(receipt.rule, { sender_type: 'AA', intent: 'inform', allowed_channels: ['agent-inbox'] });
-  const text = JSON.stringify(receipt);
-  assert.ok(!text.includes(BLOCKED.slice(8)), 'no blocked sender');
-  assert.ok(!text.includes('escalate') && !text.includes('sms'), 'no other rule');
+test('it shows the decision and channel, no rule, and a new salt every time', async () => {
+  const first = await delivered();
+  const second = await delivered();
+  assert.deepEqual(
+    Object.keys(first.receipt).sort(),
+    ['action', 'channel', 'decision', 'envelope_hash', 'issued_at', 'message_id', 'preferences_hash',
+      'preferences_salt', 'recipient_did', 'router_did', 'signature'],
+  );
+  const text = JSON.stringify(first.receipt);
+  for (const hidden of [BLOCKED.slice(8), 'blocklist', 'time_window', 'start_hour', 'rate_limit', 'period_seconds', 'escalate', 'sms']) {
+    assert.ok(!text.includes(hidden), `shows ${hidden}`);
+  }
+  assert.match(first.receipt.preferences_salt, /^[0-9a-f]{64}$/);
+  assert.notEqual(first.receipt.preferences_salt, second.receipt.preferences_salt);
+  assert.notEqual(first.receipt.preferences_hash, second.receipt.preferences_hash, 'one record, two hashes');
+  assert.equal(await verify(second.receipt, second.envelope, record), true);
+});
+
+test('the key may have spaces around it; retired DIDs must be did:chi keys', async () => {
+  const { loadReceiptKey, retiredReceiptDids } = await import('../src/services/receipt');
+  assert.equal(loadReceiptKey(` ${ROUTER_KEY}\n`)?.did, ROUTER_DID);
+  assert.equal(loadReceiptKey('  '), null);
+  const { config } = await import('../src/config');
+  const c = config as { receipt_retired_dids: string };
+  const before = c.receipt_retired_dids;
+  try {
+    c.receipt_retired_dids = ` ${BLOCKED} , ${ROUTER_DID},`;
+    assert.deepEqual(retiredReceiptDids(), [BLOCKED, ROUTER_DID]);
+    c.receipt_retired_dids = 'did:chi:ABC';
+    assert.throws(() => retiredReceiptDids(), /ROUTER_RECEIPT_RETIRED_DIDS/);
+  } finally {
+    c.receipt_retired_dids = before;
+  }
 });
 
 test('a default allow says so and names no rule', async () => {
   const { receipt, envelope } = await delivered(open.recipient_did);
   assert.equal(receipt.decision, 'DEFAULT_ALLOW');
-  assert.equal('rule' in receipt, false);
   assert.equal(await verify(receipt, envelope, open), true);
 });
 
 test('a changed rule, envelope or signature fails', async () => {
   const { receipt, envelope } = await delivered();
-  const changedRule = { ...receipt, rule: { ...receipt.rule!, allowed_channels: ['sms' as const] } };
-  assert.equal(await verify(changedRule, envelope), false, 'rule');
+  assert.equal(await verify({ ...receipt, preferences_salt: '0'.repeat(64) }, envelope), false, 'salt');
   assert.equal(await verify({ ...receipt, decision: 'DEFAULT_ALLOW' }, envelope), false, 'decision');
   assert.equal(await verify({ ...receipt, channel: 'email' }, envelope), false, 'channel');
   assert.equal(await verify({ ...receipt, issued_at: receipt.issued_at + 1 }, envelope), false, 'time');

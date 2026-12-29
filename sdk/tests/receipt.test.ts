@@ -22,13 +22,15 @@ async function fixture() {
     intent: 'inform.test',
     content: 'hi',
   }), SENDER_KEY)
+  const preferences_salt = '5a'.repeat(32)
   const receipt: DeliveryReceipt = await signObject({
     action: 'receipt.delivery' as const,
     router_did,
     message_id: envelope.message_id,
     recipient_did: prefs.recipient_did,
     envelope_hash: sha256(envelope),
-    preferences_hash: sha256(prefs),
+    preferences_hash: sha256({ record: prefs, salt: preferences_salt }),
+    preferences_salt,
     decision: 'DEFAULT_ALLOW' as const,
     channel: 'agent-inbox' as const,
     issued_at: Date.now(),
@@ -44,6 +46,10 @@ test('a receipt verifies; a changed field, another router or another record does
   expect(await verifyReceipt(receipt, { router_did, envelope: { ...envelope, payload: 'x' } })).toBe(false)
   const other = await signPreferences({ rules: [], default_policy: 'block' }, RECIPIENT_KEY)
   expect(await verifyReceipt(receipt, { router_did, envelope, preferences: other })).toBe(false)
+  // The salt is part of the hash.
+  const resalted = await signObject({ ...receipt, preferences_salt: '00'.repeat(32) }, ROUTER_KEY)
+  expect(await verifyReceipt(resalted, { router_did, envelope })).toBe(true)
+  expect(await verifyReceipt(resalted, { router_did, envelope, preferences: prefs })).toBe(false)
   // The record must still be signed by the recipient.
   expect(await verifyReceipt(receipt, { router_did, envelope, preferences: { ...prefs, signature: '0'.repeat(128) } })).toBe(false)
 })

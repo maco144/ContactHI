@@ -76,7 +76,12 @@ export function canonicalize(value: unknown): string {
 function canonicalJSON(message: object): string {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const { signature: _sig, ...withoutSig } = message as { signature?: unknown }
-  return canonicalize(JSON.parse(JSON.stringify(withoutSig)))
+  return canonicalJSONOf(withoutSig)
+}
+
+/** Canonical JSON of `value` as it is sent: after a round trip through JSON. */
+export function canonicalJSONOf(value: unknown): string {
+  return canonicalize(JSON.parse(JSON.stringify(value)))
 }
 
 // ---------------------------------------------------------------------------

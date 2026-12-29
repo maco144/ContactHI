@@ -14,6 +14,9 @@ export const config = {
   // Hex Ed25519 private key (32 bytes) this router signs delivery receipts with.
   // Unset: no receipts. A secret: never log it or serve it.
   receipt_key: process.env.ROUTER_RECEIPT_KEY || '',
+  // Public DIDs (comma-separated) of receipt keys this router used before, still
+  // shown in /v1/health so older receipts can be checked. Public, not a secret.
+  receipt_retired_dids: process.env.ROUTER_RECEIPT_RETIRED_DIDS || '',
   nullcone_url: process.env.NULLCONE_URL || 'https://nullcone.example.com',
   // Delivery channel configs
   fcm_key: process.env.FCM_KEY || '',

@@ -277,12 +277,12 @@ export interface DeliveryReceipt {
   recipient_did: string
   /** Hex SHA-256 of the signed envelope, canonical JSON */
   envelope_hash: string
-  /** Hex SHA-256 of the recipient's signed preference record, canonical JSON */
+  /** Hex SHA-256 of `{record, salt}` in canonical JSON: the recipient's signed record and `preferences_salt` */
   preferences_hash: string
-  /** `RULE_MATCH`: `rule` allowed it. `DEFAULT_ALLOW`: no rule matched and the default is allow */
+  /** 32 random bytes, hex, new for every receipt */
+  preferences_salt: string
+  /** `RULE_MATCH`: a rule allowed it, which the receipt does not show. `DEFAULT_ALLOW`: no rule matched and the default is allow */
   decision: 'RULE_MATCH' | 'DEFAULT_ALLOW'
-  /** The rule that matched, without its blocklist. No other rule is shown */
-  rule?: Omit<PreferenceRule, 'blocklist'>
   channel: Channel
   /** When the router issued it, Unix ms */
   issued_at: number
