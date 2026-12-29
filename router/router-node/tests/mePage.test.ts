@@ -95,7 +95,7 @@ test('a new person makes a key, backs it up, saves a rule, gets a test message a
   assert.ok(await visible(page, '#make-key'));
   assert.equal(await page.eval('document.documentElement.scrollWidth <= innerWidth'), true, 'no sideways scroll at 390 px');
   assert.match(await text(page, '#key .warn'), /Clearing this browser's data deletes it.*shared or public computer/);
-  assert.equal(await page.eval(`document.querySelector('label[for=seed-in]').textContent`), 'Your private key');
+  assert.equal(await page.eval(`document.querySelector('label[for=seed-in]').textContent`), 'Your private key, or your whole backup file');
 
   await page.press('#make-key');
   await page.until(`document.getElementById('did').textContent`);
@@ -378,4 +378,146 @@ test('saved rules are never replaced unseen, duplicates are refused, and a key t
   await page.press('#forget-broken');
   await page.until(`document.readyState === 'complete' && document.getElementById('forget-broken')?.hidden && !localStorage.getItem('chi.me.seed')`);
   assert.ok(await visible(page, '#make-key'));
+});
+
+/** The text of the next file the page offers to download. */
+async function nextDownload(p: Page): Promise<() => Promise<string>> {
+  await p.eval(`(() => { const make = URL.createObjectURL; URL.createObjectURL = (b) => { window.saved = b; return make(b) } })()`);
+  return () => p.until(`window.saved && window.saved.text()`);
+}
+
+test('the backup file brings the key back, whole or by its key line; the address is refused as a key', async () => {
+  const did = await makeKey(page);
+  const file = await nextDownload(page);
+  await page.press('#download-key');
+  const backup = await file();
+  const seed = await page.eval<string>(`localStorage.getItem('chi.me.seed')`);
+  assert.match(backup, new RegExp(`^Address \\(public.*\\): ${did}$`, 'm'));
+  assert.match(backup, new RegExp(`^Private key \\(secret.*\\): ${seed}$`, 'm'));
+  assert.match(backup, /open http:\/\/127\.0\.0\.1:\d+\/me, choose "I already have a key"/);
+
+  const use = async (pasted: string) => {
+    await page.eval(`localStorage.clear()`);
+    await page.goto(`${url}/me`);
+    await page.eval(`document.querySelector('#no-key details').open = true`);
+    await page.eval(`document.getElementById('seed-in').focus()`);
+    await page.type(pasted);
+    await page.press('#use-key');
+  };
+  const addressLine = backup.split('\n').find((l) => l.startsWith('Address'))!;
+  for (const pasted of [addressLine, did]) {
+    await use(pasted);
+    assert.match(await answer(page, '#use-key'), /^That is your address, which is public/);
+    assert.equal(await page.eval(`localStorage.getItem('chi.me.seed')`), null);
+  }
+  const other = 'did:chi:' + 'ab'.repeat(32);
+  await use(backup.replace(did, other));
+  assert.match(await answer(page, '#use-key'), /does not belong to the address next to it/);
+
+  for (const pasted of [backup, backup.split('\n').find((l) => l.startsWith('Private key'))!, `CHI private key for ${did}\n${seed}\n`]) {
+    await use(pasted);
+    await page.until(`document.getElementById('did').textContent`);
+    assert.equal(await text(page, '#did'), did);
+    assert.equal(await page.eval(`localStorage.getItem('chi.me.seed')`), seed);
+  }
+  assert.deepEqual(page.errors, []);
+});
+
+test('a long intent is cut with "Show all", at 390 and 1300 px', async () => {
+  const did = await makeKey(page);
+  const wide = await browser.page(1300);
+  await wide.goto(`${url}/me`);
+  await wide.eval(`localStorage.setItem('chi.me.seed', ${JSON.stringify(await page.eval(`localStorage.getItem('chi.me.seed')`))})`);
+  await wide.goto(`${url}/me`);
+  await wide.until(`!document.getElementById('inbox').hidden`);
+  // Stored before routers refused intents over 128 characters.
+  const intent = 'inform.' + 'a'.repeat(900_000);
+  db.inbox = [['long', did, 'did:chi:' + 'ab'.repeat(32), 'AA', intent, 'text/plain', JSON.stringify('hi'), 1000]];
+  for (const p of [page, wide]) {
+    await p.press('#refresh');
+    assert.match(await answer(p, '#refresh'), /^1 message, 1 unread\.$/);
+    assert.ok(await p.eval<number>(`document.querySelector('#messages li').offsetHeight`) < 400);
+    assert.equal(await p.eval<number>(`document.querySelector('#messages li .intent').textContent.length`), 81);
+    assert.equal(await text(p, '#messages li .meta .all'), `Show all (${intent.length} characters)`);
+    await p.eval(`document.querySelector('#messages li .meta .all').click()`);
+    assert.equal(await p.eval<number>(`document.querySelector('#messages li .intent').textContent.length`), intent.length);
+    assert.equal(await p.eval('document.documentElement.scrollWidth <= innerWidth'), true);
+  }
+  wide.close();
+});
+
+test('a big inbox shows its newest messages', async () => {
+  const did = await makeKey(page);
+  const from = 'did:chi:' + 'ab'.repeat(32);
+  // 42 pages of 50: more than a check used to read.
+  db.inbox = Array.from({ length: 2100 }, (_, i) => [`m${i}`, did, from, 'AA', 'inform.x', 'text/plain', JSON.stringify(`m${i}`), 10_000 + i]);
+  db.inboxPage = 50;
+  await page.press('#refresh');
+  assert.equal(await answer(page, '#refresh', 20_000),
+    'The newest 1000 messages, 1000 unread. 1100 older ones are not shown: mark some read and use "Unread only".');
+  assert.equal(await text(page, '#messages li .text'), 'm2099');
+
+  // A few big ones: the newest are kept, up to 20 million characters.
+  db.inbox = Array.from({ length: 30 }, (_, i) => [`b${i}`, did, from, 'AA', 'inform.x', 'text/plain', JSON.stringify('x'.repeat(900_000) + i), 10_000 + i]);
+  db.inboxPage = 1;
+  await clearStatus(page);
+  await page.press('#refresh');
+  assert.match(await answer(page, '#refresh', 20_000), /^The newest 22 messages, 22 unread\. 8 older ones are not shown/);
+  assert.equal(await page.eval(`document.querySelector('#messages li .all').textContent`), 'Show all (900002 characters)');
+  assert.deepEqual(page.errors, []);
+});
+
+test('a script that does not load or cannot run is said; with JavaScript off only <noscript> speaks', async () => {
+  const started = await page.eval<boolean>(`!document.getElementById('not-started')`);
+  assert.equal(started, true, 'a page that started removes the sentence');
+  for (const blocked of ['*/me/chi.js', '*/me/me.js']) {
+    const p = await browser.page();
+    await p.send('Network.enable');
+    await p.send('Network.setBlockedURLs', { urls: [blocked] });
+    await p.goto(`${url}/me`);
+    await p.until(`getComputedStyle(document.getElementById('not-started')).visibility === 'visible'`);
+    assert.match(await p.eval<string>('document.body.innerText'), /This page has not started: its script did not load or could not run\./);
+    p.close();
+  }
+  const off = await browser.page();
+  await off.send('Emulation.setScriptExecutionDisabled', { value: true });
+  await off.goto(`${url}/me`);
+  await new Promise((r) => setTimeout(r, 3500));
+  const said = await off.eval<string>('document.body.innerText');
+  assert.match(said, /This page needs JavaScript/);
+  assert.doesNotMatch(said, /has not started/);
+  off.close();
+});
+
+test('a save whose answer was lost is not "changed elsewhere"; "Unread only" during a check counts', async () => {
+  const did = await makeKey(page);
+  await addRule(page, '');
+  await page.eval(`(() => {
+    const f = fetch; let lost = 0;
+    window.fetch = async (u, o) => { const r = await f(u, o); if (u === '/v1/preferences' && !lost++) throw new TypeError('lost'); return r; };
+  })()`);
+  await page.press('#save-rules');
+  assert.match(await answer(page, '#save-rules'), /could not be reached/);
+  assert.equal(db.records.size, 1, 'the router kept it');
+  await clearStatus(page);
+  await page.press('#save-rules');
+  assert.equal(await answer(page, '#save-rules'), 'Rules saved. Only messages they allow reach you.');
+  assert.deepEqual(page.dialogs, []);
+
+  const from = 'did:chi:' + 'ab'.repeat(32);
+  db.inbox = ['a', 'b'].map((id, i) => [id, did, from, 'AA', 'inform.x', 'text/plain', JSON.stringify(id), 1000 + i]);
+  db.read.add('a');
+  // A slow first page: "Unread only" is ticked while it is read.
+  await page.eval(`(() => {
+    const f = window.fetch; let slow = true;
+    window.fetch = async (u, o) => {
+      if (u === '/v1/inbox/list' && slow) { slow = false; await new Promise((r) => setTimeout(r, 400)); }
+      return f(u, o);
+    };
+  })()`);
+  await page.press('#refresh');
+  await page.eval(`document.getElementById('unread-only').click()`);
+  assert.equal(await answer(page, '#refresh'), '1 message, 1 unread.');
+  assert.equal(await text(page, '#messages li .text'), 'b');
+  assert.deepEqual(page.errors, []);
 });

@@ -20,15 +20,23 @@
   const DAY = 86400;
   const TIMEOUT_MS = 15000;
   const SHOWN_CHARS = 2000; // of one message, until "Show all"
+  const SHOWN_INTENT = 80; // characters of an intent, until "Show all"
   const PAGE = 20; // messages shown per "Older messages"
-  const MAX_PAGES = 40; // inbox pages read per check
+  // The router lists the oldest first, so a check reads every page and keeps the
+  // newest. At most this many pages (of 50 messages or 1 MB), and this much kept.
+  const MAX_PAGES = 150;
+  const KEEP = 1000;
+  const KEEP_CHARS = 20e6;
 
   const $ = (id) => document.getElementById(id);
   let me = null;
   let current; // the record this page showed: undefined unknown, null none
+  let sent = null; // the record this page last sent, whose answer may have been lost
+  let reads = 0; // inbox reads started; only the latest one is shown
   let loading = false;
   let messages = [];
   let shown = 0;
+  let total = 0; // messages read, also those not kept
 
   // Storage can be missing or refused; the page still works for this visit.
   const store = {
@@ -127,9 +135,27 @@
   }
 
   on($('make-key'), async () => keep((await Chi.newKey()).seed));
+  const ADDRESS = /did:chi:[0-9a-f]{64}/g;
+
+  /** The private key in what was pasted: the key alone, or a whole backup file. */
+  async function pastedKey(pasted) {
+    const textIn = pasted.toLowerCase();
+    const addresses = textIn.match(ADDRESS) || [];
+    const keys = [...new Set(textIn.replace(ADDRESS, ' ').match(/(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])/g) || [])];
+    if (!keys.length && addresses.length) {
+      throw new Error('That is your address, which is public: it cannot open your inbox. Paste your private key, or the whole backup file.');
+    }
+    if (keys.length > 1) throw new Error('This holds more than one key. Paste one private key, or one backup file.');
+    // A mistyped key is an error here, before anything is kept.
+    const key = await Chi.loadKey(keys.length ? keys[0] : textIn.trim());
+    if (addresses.length && !addresses.includes(key.did)) {
+      throw new Error('This private key does not belong to the address next to it. Check that this is the right backup file.');
+    }
+    return key.seed;
+  }
+
   on($('use-key'), async () => {
-    const seed = $('seed-in').value.trim().toLowerCase();
-    await Chi.loadKey(seed); // a mistyped key is an error here, before anything is kept
+    const seed = await pastedKey($('seed-in').value);
     $('seed-in').value = '';
     await keep(seed);
   });
@@ -142,7 +168,17 @@
     say($('copy-key'), 'Private key copied. Paste it somewhere safe, such as a password manager.', true);
   });
   on($('download-key'), async () => {
-    const url = URL.createObjectURL(new Blob([`CHI private key for ${me.did}\n${me.seed}\n`], { type: 'text/plain' }));
+    const file = [
+      'CHI private key backup. Keep this file secret: anyone with it can read your messages and change your rules.',
+      '',
+      `Address (public, give it to anyone who should write to you): ${me.did}`,
+      `Private key (secret, never give it to anyone): ${me.seed}`,
+      '',
+      `To use this key in another browser: open ${location.origin}/me, choose "I already have a key"`,
+      'and paste this whole file, or only the private key.',
+      '',
+    ].join('\n');
+    const url = URL.createObjectURL(new Blob([file], { type: 'text/plain' }));
     const a = Object.assign(document.createElement('a'), { href: url, download: 'chi-private-key.txt' });
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -259,7 +295,9 @@
     }
     const policy = $('default-policy').value;
     const rules = readRules();
-    const stored = await storedRecord();
+    let stored = await storedRecord();
+    // The answer to this page's last save was lost, but the router kept it.
+    if (stored && sent && stored.signature === sent.signature) current = stored;
     if ((stored && stored.created_at) !== (current && current.created_at)) {
       if (!confirm('Your rules were changed elsewhere (in another tab or on another device) since this page showed them. ' +
           'Replace them with the rules on this page?')) {
@@ -270,6 +308,7 @@
       return say(button, 'Not saved.', false);
     }
     const record = await Chi.preferences(me, policy, rules);
+    sent = record;
     const r = await post('/v1/preferences', record);
     if (!r.ok) return say(button, `Not saved. ${plain(r)}`, false);
     showRules(record);
@@ -304,26 +343,29 @@
     });
   }
 
+  /** `full` in `el`, cut after `max` characters with a "Show all" button behind it. */
+  function shorten(el, full, max) {
+    el.textContent = full.length > max ? `${full.slice(0, max)}…` : full;
+    if (full.length <= max) return;
+    const all = Object.assign(document.createElement('button'), {
+      className: 'all quiet', textContent: `Show all (${full.length} characters)`,
+    });
+    all.onclick = () => { el.textContent = full; all.remove(); el.focus(); };
+    el.tabIndex = -1;
+    el.after(all);
+  }
+
   /** One message; one that cannot be shown says so and stops nothing else. */
   function show(m) {
     const li = $('message').content.firstElementChild.cloneNode(true);
     try {
       li.querySelector('.state').textContent = m.read ? 'read' : 'new';
-      li.querySelector('.intent').textContent = String(m.intent);
+      shorten(li.querySelector('.intent'), String(m.intent), SHOWN_INTENT);
       li.querySelector('.when').textContent = new Date(m.created_at).toLocaleString();
       const type = SENDER_TYPES[m.sender_type];
       li.querySelector('.from').textContent =
         `from ${m.sender_did}, which says it is ${type ? `${type} (${m.sender_type})` : String(m.sender_type)}`;
-      const full = text(m);
-      const pre = li.querySelector('.text');
-      pre.textContent = full.length > SHOWN_CHARS ? `${full.slice(0, SHOWN_CHARS)}…` : full;
-      if (full.length > SHOWN_CHARS) {
-        const all = li.querySelector('.all');
-        all.hidden = false;
-        all.textContent = `Show all (${full.length} characters)`;
-        all.onclick = () => { pre.textContent = full; all.remove(); pre.focus(); };
-        pre.tabIndex = -1;
-      }
+      shorten(li.querySelector('.text'), text(m), SHOWN_CHARS);
     } catch {
       li.querySelector('.text').textContent = 'This message could not be shown.';
     }
@@ -331,27 +373,51 @@
     $('messages').append(li);
   }
 
-  /** Every page of the inbox. A deleted cursor message starts the reading over. */
-  async function readInbox() {
-    const unread_only = $('unread-only').checked;
-    const found = new Map();
+  const size = (m) => String(m.payload_json).length + String(m.intent).length;
+
+  /**
+   * Every page of the inbox, keeping the newest KEEP messages. A deleted cursor
+   * message starts the reading over. False when a later read replaced this one.
+   */
+  async function readInbox(unread_only) {
+    const mine = ++reads;
+    let found = new Map();
+    let chars = 0;
+    let seen = new Set();
     let after = '';
     let complete = false;
     for (let page = 0; page < MAX_PAGES; page++) {
       const r = await post('/v1/inbox/list', await Chi.request(me, 'inbox.list', ROUTER, { unread_only, ...(after && { after }) }));
-      if (r.status === 404 && after) { after = ''; found.clear(); continue; } // it expired between pages: read again
+      if (r.status === 404 && after) { after = ''; found = new Map(); seen = new Set(); chars = 0; continue; } // it expired between pages: read again
       if (!r.ok) throw new Error(`Could not read your messages. ${plain(r)}`);
       const list = Array.isArray(r.body.messages) ? r.body.messages : [];
-      for (const m of list) if (m && typeof m.message_id === 'string') found.set(m.message_id, m);
+      for (const m of list) {
+        if (!m || typeof m.message_id !== 'string') continue;
+        seen.add(m.message_id);
+        if (found.has(m.message_id)) chars -= size(found.get(m.message_id));
+        found.set(m.message_id, m);
+        chars += size(m);
+      }
+      // Oldest first, so the first kept are the first to go.
+      for (const [id, m] of found) {
+        if (found.size <= KEEP && chars <= KEEP_CHARS) break;
+        found.delete(id);
+        chars -= size(m);
+      }
       if (!r.body.has_more || !list.length) { complete = true; break; }
       after = list[list.length - 1].message_id;
     }
+    if (mine !== reads) return false;
     // Newest first.
     messages = [...found.values()].sort((a, b) => (Number(b.created_at) || 0) - (Number(a.created_at) || 0));
+    total = seen.size;
     shown = 0;
     $('messages').replaceChildren();
     showMore();
-    if (!complete) throw new Error(`Only ${found.size} messages could be read in one go. Mark some read and use "Unread only".`);
+    if (!complete) {
+      throw new Error(`Your inbox has more messages than can be read in one go; the newest may be missing. Mark some read and use "Unread only".`);
+    }
+    return true;
   }
 
   function showMore() {
@@ -360,14 +426,21 @@
     $('more').hidden = shown >= messages.length;
   }
 
+  /** Reads the inbox, again if "Unread only" changed meanwhile. */
   async function check(button) {
-    await readInbox();
+    let unread_only;
+    do {
+      unread_only = $('unread-only').checked;
+      if (!await readInbox(unread_only)) return;
+    } while (unread_only !== $('unread-only').checked);
     const unread = messages.filter((m) => !m.read).length;
-    say(button, messages.length ? `${messages.length} message${messages.length > 1 ? 's' : ''}, ${unread} unread.`
-      : $('unread-only').checked ? 'No unread messages.' : 'No messages yet.', true);
+    const count = `${messages.length} message${messages.length > 1 ? 's' : ''}, ${unread} unread.`;
+    say(button, total > messages.length ? `The newest ${count} ${total - messages.length} older ones are not shown: mark some read and use "Unread only".`
+      : messages.length ? count : unread_only ? 'No unread messages.' : 'No messages yet.', true);
   }
 
   on($('refresh'), () => check($('refresh')));
+  // During a check, the check itself reads again with the new setting.
   $('unread-only').onchange = () => busy($('refresh'), () => check($('unread-only')));
   $('more').onclick = () => {
     const next = $('messages').children.length;
@@ -387,7 +460,7 @@
     if (r.body.status !== 'delivered') {
       return say(button, 'The router accepted the test message but could not deliver it to your inbox yet. Check again later.', false);
     }
-    try { await readInbox(); } catch (err) {
+    try { await readInbox($('unread-only').checked); } catch (err) {
       return say(button, `The test message was delivered, but your messages could not be read. ${err.message}`, false);
     }
     say(button, messages.some((m) => m.message_id === envelope.message_id)
@@ -398,6 +471,8 @@
   // --- Start --------------------------------------------------------------
 
   (async () => {
+    if (typeof Chi === 'undefined') return; // chi.js did not load: "has not started" stays
+    $('not-started').remove();
     const why = await Chi.unsupported();
     if (why) {
       $('unsupported').textContent = why;
