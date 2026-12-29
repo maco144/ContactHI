@@ -226,8 +226,9 @@ succeeded within 5 minutes, else `unverified`.
 - `message_id`, `sender_did`, `recipient_did`, `intent`, `payload`, `payload_type`, `created_at`, `ttl_seconds`, `signature` — all required
 - `sender_did` must be `did:chi:<64 lowercase hex>`; `recipient_did` must start with `"did:"`
   and have at most 256 characters (`/v1/check-permission` applies the same limit)
-- `message_id`, `recipient_did` and `reply_to` hold no control characters or line separators
-  (`hasControlChars()`): the router logs them as they are, so a line break could forge a log line
+- `message_id`, `recipient_did` and `reply_to` hold no control, line-separator or text-direction
+  characters (`hasControlChars()`): the router logs them as they are, so one could forge a log line.
+  `message_id` and `reply_to` (`null` = none) have at most 128 characters, as `/v1/status` takes
 - `sender_type` ∈ Entity Identity codes `{CA, LM, GN, AA, RB, DR, VH, US, CP, HS}` (spec §4.3)
 - `intent` format: `^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$`, and the namespace MUST be an intent class (`inform|collect|authorize|escalate|result`) — an intent that cannot match a rule is rejected rather than silently dropped
 - `ttl_seconds`: 1–604800 (7 days)

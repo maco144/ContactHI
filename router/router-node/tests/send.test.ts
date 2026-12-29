@@ -215,7 +215,7 @@ test('sender_did that is not a public key: 400 on send and check-permission', as
 test('a control character or line break in a logged field: 400 on send, nothing recorded', async () => {
   // A line break would let a sender write a log line of its own, naming anyone.
   const forged = '\n[send] UNCOUNTED_DELIVERY message_id="x" sender=did:chi:other';
-  for (const bad of [forged, 'a\rb', 'a\u0000b', 'a\u001bb', 'a\u0085b', 'a\u2028b']) {
+  for (const bad of [forged, 'a\rb', 'a\u0000b', 'a\u001bb', 'a\u0085b', 'a\u2028b', 'a\u202eb', 'a\u200bb', 'a\ufeffb']) {
     await refused(await signEnvelope({ ...(await signed()), message_id: bad }, KEY), 'ENVELOPE_INVALID');
     await refused(await signEnvelope({ ...(await signed()), reply_to: bad }, KEY), 'ENVELOPE_INVALID');
     const recipient = await signEnvelope({ ...(await signed()), recipient_did: RECIPIENT + bad }, KEY);
@@ -224,6 +224,11 @@ test('a control character or line break in a logged field: 400 on send, nothing 
     assert.deepEqual([res.status, res.body.error], [400, 'INVALID_DID']);
   }
   await refused(await signEnvelope({ ...(await signed()), reply_to: 7 } as any, KEY), 'ENVELOPE_INVALID');
+  // As long as GET /v1/status takes, and not longer: a longer one could never be polled.
+  await refused(await signEnvelope({ ...(await signed()), message_id: 'a'.repeat(129) }, KEY), 'ENVELOPE_INVALID');
+  await refused(await signEnvelope({ ...(await signed()), reply_to: 'a'.repeat(129) }, KEY), 'ENVELOPE_INVALID');
+  const longest = await signEnvelope({ ...(await signed()), message_id: 'a'.repeat(128), reply_to: null } as any, KEY);
+  assert.equal((await post('/v1/send', longest)).status, 202, 'null is no reply_to');
   // Quotes, spaces and other text are not control characters.
   const plain = await signEnvelope({ ...(await signed()), message_id: `it's "ok" é ${Date.now()}` }, KEY);
   assert.equal((await post('/v1/send', plain)).status, 202);
