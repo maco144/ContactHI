@@ -37,7 +37,7 @@ healthRouter.get('/', (_req: Request, res: Response) => {
       consent_enforcement: consentEnforcement(),
       // The DID that signs delivery receipts; null when this router issues none.
       receipt_did: receiptDid(),
-      // Receipt DIDs this router used before; startup has checked them.
+      // Receipt DIDs this router used before, without the entries retiredReceiptDids() refuses.
       receipt_retired_dids: retiredReceiptDids().dids,
     },
     nullcone: {

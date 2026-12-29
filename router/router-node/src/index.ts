@@ -103,7 +103,7 @@ function assertSpacetimeToken(): void {
   process.exit(1);
 }
 
-/** A bad key stops the router; no key means no receipts; a bad retired DID is skipped. */
+/** A bad key stops the router; no key means no receipts; a refused retired DID is skipped. */
 function checkReceiptKey(): void {
   let did: string | null;
   try {
@@ -113,12 +113,8 @@ function checkReceiptKey(): void {
     process.exit(1);
   }
   console.log(did ? `[startup] Signing delivery receipts as ${did}` : '[startup] ROUTER_RECEIPT_KEY is not set: no delivery receipts');
-  const { skipped } = retiredReceiptDids();
-  if (skipped.length) {
-    console.warn(
-      `[startup] ROUTER_RECEIPT_RETIRED_DIDS: entry ${skipped.join(', ')} is not did:chi:<64 lowercase hex>; ` +
-        'left out of /v1/health'
-    );
+  for (const { entry, reason } of retiredReceiptDids().skipped) {
+    console.warn(`[startup] ROUTER_RECEIPT_RETIRED_DIDS: entry ${entry} ${reason}; left out of /v1/health`);
   }
 }
 

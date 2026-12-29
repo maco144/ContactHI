@@ -38,9 +38,6 @@ const ALLOW_AA: Preferences = {
   rules: [{ sender_type: 'AA', intent: 'inform', allowed_channels: ['agent-inbox'] }],
 };
 
-/** What each started router has printed so far, by its URL. */
-const logs = new Map<string, () => string>();
-
 async function startRouter(env: Record<string, string> = {}): Promise<string> {
   const port = await freePort();
   const router = spawn(process.execPath, ['-r', 'ts-node/register', 'src/index.ts'], {
@@ -280,19 +277,22 @@ test('ready: 200 only while the database answers this router', async () => {
   assert.deepEqual(await ready(down), [503, 'unavailable']);
 });
 
-test('a retired receipt DID that is not a key is skipped by position, never printed', async () => {
+test('a refused retired receipt DID is skipped by position, never printed', async () => {
   const RECEIPT_KEY = 'd'.repeat(64); // test key, used nowhere else
+  const RECEIPT_DID = await didFromPrivateKey(RECEIPT_KEY);
   const typo = 'did:chi:NOT-A-KEY-1307';
   const r = await startRouter({
     ROUTER_RECEIPT_KEY: RECEIPT_KEY,
-    ROUTER_RECEIPT_RETIRED_DIDS: `${typo},${reader}, ${KEY}`,
+    ROUTER_RECEIPT_RETIRED_DIDS: [typo, reader, KEY, `did:chi:${RECEIPT_KEY}`, RECEIPT_DID, reader].join(', '),
   });
   const registry = ((await (await fetch(`${r}/v1/health`)).json()) as any).registry;
-  assert.equal(registry.receipt_did, await didFromPrivateKey(RECEIPT_KEY));
+  assert.equal(registry.receipt_did, RECEIPT_DID);
   assert.deepEqual(registry.receipt_retired_dids, [reader]);
-  const log = logs.get(r)!();
-  assert.match(log, /ROUTER_RECEIPT_RETIRED_DIDS: entry 1, 3 /);
-  assert.ok(!log.includes('NOT-A-KEY') && !log.includes(KEY), log);
+  const lines = logs.get(r)!().split('\n').filter((l) => l.includes('ROUTER_RECEIPT_RETIRED_DIDS'));
+  assert.deepEqual(lines.map((l) => l.match(/entry (\d+)/)?.[1]), ['1', '3', '4', '5', '6'], lines.join('\n'));
+  for (const secret of ['NOT-A-KEY', KEY, RECEIPT_KEY, RECEIPT_DID.slice(8), reader.slice(8)]) {
+    assert.ok(!lines.join('\n').includes(secret), lines.join('\n'));
+  }
 });
 
 test('a rate-limit count that fails: 503, nothing stored', async () => {
