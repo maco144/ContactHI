@@ -2,13 +2,25 @@ import { Router, Request, Response } from 'express';
 import { validateEnvelope, ChiEnvelope } from '../middleware/validate';
 import { verifySender } from '../middleware/verifySender';
 import { checkSender } from '../services/nullcone';
-import { isReducerErr, secondsUntilWindowEnds, submitMessage, SubmitResult, updateAck } from '../services/spacetime';
+import { getAck, isReducerErr, secondsUntilWindowEnds, submitMessage, SubmitResult, updateAck } from '../services/spacetime';
 import { deliver, Channel } from '../services/delivery';
 import { checkPermission } from '../services/preferences';
 import { checkAllowance, secondsUntilMonthEnds } from '../services/allowance';
 import { issueReceipt } from '../services/receipt';
 
 export const sendRouter = Router();
+
+/** 409 for a message_id that was used before; the first message keeps its status. */
+function duplicate(res: Response, message_id: string): Response {
+  console.log(`[send] DUPLICATE message_id=${message_id}`);
+  return res.status(409).json({
+    error: 'DUPLICATE_MESSAGE',
+    message:
+      'This message_id was already used, so this message was not delivered. ' +
+      'GET /v1/status/:message_id has the status of the first one; a new message needs a new message_id.',
+    message_id,
+  });
+}
 
 sendRouter.post('/', validateEnvelope, verifySender, async (req: Request, res: Response) => {
   const envelope = req.body as ChiEnvelope;
@@ -26,7 +38,8 @@ sendRouter.post('/', validateEnvelope, verifySender, async (req: Request, res: R
 
   // ------------------------------------------------------------------
   // Step 1-3: Envelope structure, TTL and sender signature were validated
-  //           by middleware.
+  //           by middleware. message_id and recipient_did hold no control
+  //           characters, so they can be logged as they are.
   // ------------------------------------------------------------------
 
   // ------------------------------------------------------------------
@@ -71,7 +84,7 @@ sendRouter.post('/', validateEnvelope, verifySender, async (req: Request, res: R
 
   if (threatResult.blocked) {
     console.log(
-      `[send] BLOCKLISTED message_id=${message_id} sender=${sender_did} reason=${threatResult.reason}`
+      `[send] BLOCKLISTED message_id=${message_id} sender=${sender_did} reason=${JSON.stringify(threatResult.reason ?? null)}`
     );
     return res.status(403).json({
       error: 'SENDER_BLOCKLISTED',
@@ -96,6 +109,20 @@ sendRouter.post('/', validateEnvelope, verifySender, async (req: Request, res: R
     });
   }
   if (allowance && !allowance.allowed) {
+    // A repeat of a message sent before is answered as a repeat, as it would be
+    // below the limit. Only looked up here: submit_message finds repeats anyway.
+    let used;
+    try {
+      used = await getAck(message_id);
+    } catch (err) {
+      console.error('[send] No duplicate check:', err);
+      return res.status(503).json({
+        error: 'SPACETIMEDB_UNAVAILABLE',
+        message: 'Could not check this message_id. Try again shortly.',
+        message_id,
+      });
+    }
+    if (used) return duplicate(res, message_id);
     const retryAfter = secondsUntilMonthEnds();
     console.log(`[send] ALLOWANCE_EXCEEDED message_id=${message_id} sender=${sender_did} plan=${allowance.plan}`);
     res.setHeader('Retry-After', retryAfter.toString());
@@ -130,16 +157,7 @@ sendRouter.post('/', validateEnvelope, verifySender, async (req: Request, res: R
     });
   }
 
-  if (result === 'duplicate') {
-    console.log(`[send] DUPLICATE message_id=${message_id}`);
-    return res.status(409).json({
-      error: 'DUPLICATE_MESSAGE',
-      message:
-        'This message_id was already used, so this message was not delivered. ' +
-        'GET /v1/status/:message_id has the status of the first one; a new message needs a new message_id.',
-      message_id,
-    });
-  }
+  if (result === 'duplicate') return duplicate(res, message_id);
 
   if (result === 'rate_limited') {
     // Only a submit with a limit can answer rate_limited.
@@ -183,7 +201,7 @@ sendRouter.post('/', validateEnvelope, verifySender, async (req: Request, res: R
     // sender's allowance only by this call. Logged with a fixed tag to find it.
     // `counted=no` only for a reducer's Err, which rolled back; after a timeout or
     // a lost answer it may have committed, so `counted=unknown`. message_id is
-    // the sender's own string, so it is JSON-quoted: no forged log lines.
+    // the sender's own string, so it is JSON-quoted as well.
     if (deliveryResult.success) {
       console.error(
         `[send] UNCOUNTED_DELIVERY message_id=${JSON.stringify(message_id.slice(0, 200))} ` +

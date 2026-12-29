@@ -413,10 +413,14 @@ Senders can contact any router node — the node that accepts a message records 
 
 ## Connecting to SpacetimeDB
 
-1. Deploy the SpacetimeDB module from `../spacetimedb-module/`:
+1. Build the SpacetimeDB module in `../spacetimedb-module/` and publish the WASM file, on the machine that runs the engine:
    ```bash
-   spacetime publish contacthi --server http://localhost:3000 ./spacetimedb-module
+   cd ../spacetimedb-module
+   cargo build --release --target wasm32-unknown-unknown
+   spacetime publish --server local \
+     --bin-path target/wasm32-unknown-unknown/release/contacthi_spacetimedb.wasm contacthi
    ```
+   Without `--server local`, `spacetime` uses its default server, which may be another one.
 
 2. Create an identity for this router. The token is a secret: write it outside the checkout, copy it into the router's environment, then delete the file.
    ```bash
@@ -445,7 +449,7 @@ spacetime sql --server local contacthi \
 
 A delivery whose `update_ack` call fails is not counted. The router logs it as `[send] UNCOUNTED_DELIVERY message_id="…" sender=… channel=… counted=no|unknown`, and `docker logs chi-router 2>&1 | grep UNCOUNTED_DELIVERY` finds them. `unknown` means the call timed out or its answer was lost, so it may have counted after all: check `sender_usage` before adding one.
 
-**Leave `SENDER_ALLOWANCES` off for now.** A sender is a key, and a new key costs nothing, so a free allowance per key is no limit at all: a sender past it makes another key. The free allowance needs a tie to an account (one that a payment or the operator stands behind) before it means anything. Until that exists, allowances stay off.
+**Leave `SENDER_ALLOWANCES` off for now.** A sender is a key, not an account, and anyone can make a new key, so a free allowance counted per key does not limit a sender. It needs a tie to an account first; until then, allowances stay off.
 
 **Deploying the module with `sender_usage` and `sender_plans`.** Module first, then the router:
 

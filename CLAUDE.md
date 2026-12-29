@@ -226,6 +226,8 @@ succeeded within 5 minutes, else `unverified`.
 - `message_id`, `sender_did`, `recipient_did`, `intent`, `payload`, `payload_type`, `created_at`, `ttl_seconds`, `signature` — all required
 - `sender_did` must be `did:chi:<64 lowercase hex>`; `recipient_did` must start with `"did:"`
   and have at most 256 characters (`/v1/check-permission` applies the same limit)
+- `message_id`, `recipient_did` and `reply_to` hold no control characters or line separators
+  (`hasControlChars()`): the router logs them as they are, so a line break could forge a log line
 - `sender_type` ∈ Entity Identity codes `{CA, LM, GN, AA, RB, DR, VH, US, CP, HS}` (spec §4.3)
 - `intent` format: `^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$`, and the namespace MUST be an intent class (`inform|collect|authorize|escalate|result`) — an intent that cannot match a rule is rejected rather than silently dropped
 - `ttl_seconds`: 1–604800 (7 days)
@@ -234,7 +236,8 @@ succeeded within 5 minutes, else `unverified`.
 - Reject if message already expired or `created_at` is more than 5 minutes from now, either way
 
 A `message_id` works once: `submit_message` answers `Err` for a repeated one, and the router
-returns 409 `DUPLICATE_MESSAGE` without delivering or touching the first ack.
+returns 409 `DUPLICATE_MESSAGE` without delivering or touching the first ack. A sender past its allowance
+gets 409 for a repeat too, not 429: the router looks the id up before refusing.
 
 ---
 
@@ -358,7 +361,7 @@ The form on chi.contact posts to `/api/contact`, which the web server passes to 
 - `scripts/test-spacetime.sh` runs the module and the router against a throwaway local
   engine: caller checks on every reducer and procedure, table access, send → status → inbox. Run it when you
   change either side; a new reducer or procedure must be added to its `CALLS` or `PROCEDURES` list or it fails
-- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 84 tests):
+- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 85 tests):
   `consent.test.ts` runs a real router process against a fake SpacetimeDB (`fakeSpacetime.ts`);
   `preferences.test.ts` checks registration and the meaning of every rule;
   `send.test.ts` checks sender signatures on `/v1/send` with envelopes from the SDK;

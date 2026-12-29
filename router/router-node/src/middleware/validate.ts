@@ -38,6 +38,16 @@ export const MAX_DID_LENGTH = 256;
 /** How far `created_at` of anything signed may be from this router's clock, either way. */
 export const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000;
 
+/**
+ * Control characters and line separators. The router logs message_id and
+ * recipient_did as the sender wrote them; a line break in one could write a
+ * whole log line of its own, so a field that has one is refused.
+ */
+const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+export function hasControlChars(value: string): boolean {
+  return CONTROL_CHARS.test(value);
+}
+
 export function validateEnvelope(
   req: Request,
   res: Response,
@@ -66,6 +76,19 @@ export function validateEnvelope(
       res.status(400).json({
         error: 'MISSING_FIELD',
         message: `Required field "${field}" is missing, empty or not a string.`,
+      });
+      return;
+    }
+  }
+
+  // Logged fields the sender chooses freely; sender_did and intent have fixed patterns
+  for (const field of ['message_id', 'recipient_did', 'reply_to'] as const) {
+    const value = body[field];
+    if (value === undefined && field === 'reply_to') continue;
+    if (typeof value !== 'string' || hasControlChars(value)) {
+      res.status(400).json({
+        error: field === 'recipient_did' ? 'INVALID_DID' : 'ENVELOPE_INVALID',
+        message: `"${field}" must be a string without control characters or line breaks.`,
       });
       return;
     }
