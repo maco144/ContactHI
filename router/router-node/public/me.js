@@ -7,7 +7,8 @@
   'use strict';
   const ROUTER = document.querySelector('meta[name="chi-router"]').content;
   const SEED = 'chi.me.seed';
-  const RULES = 'chi.me.rules';
+  // Rules last saved here, per key: the router has no way to read them back.
+  const rulesKey = (did) => `chi.me.rules.${did}`;
   const SENDER_TYPES = {
     any: 'anyone', CA: 'conversational agents', LM: 'language models', GN: 'generative models',
     AA: 'autonomous agents', RB: 'robots', DR: 'drones', VH: 'vehicles', US: 'people',
@@ -58,6 +59,7 @@
     $('seed').textContent = seed;
     $('no-key').hidden = true;
     for (const id of ['has-key', 'rules', 'inbox']) $(id).hidden = false;
+    showRules();
   }
 
   $('make-key').onclick = (e) => busy(e.target, async () => {
@@ -72,6 +74,7 @@
   $('forget').onclick = () => {
     if (!confirm('Forget the key in this browser? Without a copy of it, this address and its messages are lost.')) return;
     store.drop(SEED);
+    store.drop(rulesKey(me.did));
     location.reload();
   };
 
@@ -103,13 +106,26 @@
     });
   }
 
+  function savedRules() {
+    try { return JSON.parse(store.get(rulesKey(me.did))); } catch { return null; }
+  }
+
+  function showRules() {
+    const saved = savedRules();
+    $('default-policy').value = saved?.default_policy === 'allow' ? 'allow' : 'block';
+    $('rule-list').replaceChildren();
+    (saved?.rules?.length ? saved.rules : [{ sender_type: 'any', intent: 'inform', rate_limit: { count: 10 } }]).forEach(addRule);
+  }
+
   $('add-rule').onclick = () => addRule({ sender_type: 'any', intent: 'inform' });
   $('save-rules').onclick = (e) => busy(e.target, async () => {
     const policy = $('default-policy').value;
     const rules = readRules();
+    if (!savedRules() && !confirm('Rules for this key were not saved in this browser. ' +
+        'Saving replaces any this key already has, also ones set elsewhere. Save?')) return;
     const r = await post('/v1/preferences', await Chi.preferences(me, policy, rules));
     if (!r.ok) return say(`Not saved. ${refused(r)}`, false);
-    store.set(RULES, JSON.stringify({ default_policy: policy, rules }));
+    store.set(rulesKey(me.did), JSON.stringify({ default_policy: policy, rules }));
     say('Rules saved. Only messages they allow reach you.', true);
   });
 
@@ -155,17 +171,19 @@
     const sender = await Chi.newKey();
     const r = await post('/v1/send', await Chi.envelope(sender, 'AA', me.did, 'inform.test',
       'This is a test message. Your rules let it through.'));
-    if (!r.ok) return say(`The test message was refused, as your rules say. ${refused(r)}`, false);
+    if (r.status === 403) return say(`Your rules refused the test message. ${refused(r)}`, false);
+    if (!r.ok) return say(`The test message was not sent. ${refused(r)}`, false);
+    // Oldest first: load up to the end, where the new message is.
     await load(true);
+    for (let page = 0; page < 20 && !$('more').hidden; page++) await load(false);
     say('Test message delivered.', true);
   });
 
   // --- Start --------------------------------------------------------------
 
-  let saved = null;
-  try { saved = JSON.parse(store.get(RULES)); } catch { /* none */ }
-  $('default-policy').value = saved?.default_policy === 'allow' ? 'allow' : 'block';
-  (saved?.rules?.length ? saved.rules : [{ sender_type: 'any', intent: 'inform', rate_limit: { count: 10 } }]).forEach(addRule);
+  if (new URL(ROUTER, location.href).origin !== location.origin) {
+    say(`This router calls itself ${ROUTER}, not ${location.origin}, so it will refuse to show your inbox here.`, false);
+  }
 
   const seed = store.get(SEED);
   if (seed) useKey(seed).catch((err) => say(`Could not load your saved key: ${err.message}. This browser may be too old for Ed25519 keys.`, false));

@@ -33,8 +33,8 @@
 
   async function newKey() {
     const pair = await subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify']);
-    const pkcs8 = new Uint8Array(await subtle.exportKey('pkcs8', pair.privateKey));
-    return loadKey(toHex(pkcs8.slice(-32)));
+    const { d } = await subtle.exportKey('jwk', pair.privateKey);
+    return loadKey(toHex(fromB64url(d)));
   }
 
   /** `message` with `signature`: the hex signature of every other field. */
