@@ -404,8 +404,9 @@ test('allowances on: delivered messages count per sender and plan, recipients ar
   const lost = await sendVia('lost');
   db.broken = {};
   assert.deepEqual([lost.status, lost.body.status, db.delivered.get(sender)], [202, 'delivered', before]);
-  await new Promise((resolve) => setTimeout(resolve, 100)); // let the log arrive
-  assert.match(logs.get(billed)!(), new RegExp(`UNCOUNTED_DELIVERY message_id=lost sender=${sender}`));
+  const logged = new RegExp(`UNCOUNTED_DELIVERY message_id="lost" sender=${sender} channel=agent-inbox counted=no`);
+  for (let i = 0; i < 50 && !logged.test(logs.get(billed)!()); i++) await new Promise((r) => setTimeout(r, 100));
+  assert.match(logs.get(billed)!(), logged);
 
   // A count that cannot be read refuses, and stores nothing.
   db.messages.clear();

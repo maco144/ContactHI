@@ -2,7 +2,7 @@ import { Router, Request, Response } from 'express';
 import { validateEnvelope, ChiEnvelope } from '../middleware/validate';
 import { verifySender } from '../middleware/verifySender';
 import { checkSender } from '../services/nullcone';
-import { secondsUntilWindowEnds, submitMessage, SubmitResult, updateAck } from '../services/spacetime';
+import { isReducerErr, secondsUntilWindowEnds, submitMessage, SubmitResult, updateAck } from '../services/spacetime';
 import { deliver, Channel } from '../services/delivery';
 import { checkPermission } from '../services/preferences';
 import { checkAllowance, secondsUntilMonthEnds } from '../services/allowance';
@@ -181,10 +181,14 @@ sendRouter.post('/', validateEnvelope, verifySender, async (req: Request, res: R
     // Non-fatal for the sender, but nothing fixes the ack later: it stays
     // `pending` until expire_messages, and a delivery is counted toward the
     // sender's allowance only by this call. Logged with a fixed tag to find it.
+    // `counted=no` only for a reducer's Err, which rolled back; after a timeout or
+    // a lost answer it may have committed, so `counted=unknown`. message_id is
+    // the sender's own string, so it is JSON-quoted: no forged log lines.
     if (deliveryResult.success) {
       console.error(
-        `[send] UNCOUNTED_DELIVERY message_id=${message_id} sender=${sender_did} ` +
-          `channel=${deliveryResult.channel}: update_ack failed, so not counted in sender_usage:`,
+        `[send] UNCOUNTED_DELIVERY message_id=${JSON.stringify(message_id.slice(0, 200))} ` +
+          `sender=${sender_did} channel=${deliveryResult.channel} ` +
+          `counted=${isReducerErr(err) ? 'no' : 'unknown'}: update_ack failed:`,
         err
       );
     } else {

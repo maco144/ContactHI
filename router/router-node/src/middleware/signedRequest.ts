@@ -61,7 +61,7 @@ export function verifySignedRequest(action: string, did_field: 'recipient_did' |
         return refuse(409, 'REQUEST_REPLAYED', 'This request was already used. Sign a new one.');
       }
     } catch (err) {
-      return unavailable(res, err, action);
+      return unavailable(res, err, action.split('.')[0]);
     }
     next();
   };

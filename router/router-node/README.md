@@ -443,7 +443,7 @@ spacetime sql --server local contacthi \
 
 `sender_usage` counts each sender's delivered messages per UTC month, always; the router refuses on it only with `SENDER_ALLOWANCES=on`. Then a sender reads its own numbers at `POST /v1/allowance`, signed with its key (protocol-spec.md §7.3); `/v1/check-permission` says only whether the message may be sent.
 
-A delivery whose `update_ack` call fails is not counted. The router logs it as `[send] UNCOUNTED_DELIVERY message_id=… sender=… channel=…`, so `docker logs chi-router 2>&1 | grep UNCOUNTED_DELIVERY` finds them.
+A delivery whose `update_ack` call fails is not counted. The router logs it as `[send] UNCOUNTED_DELIVERY message_id="…" sender=… channel=… counted=no|unknown`, and `docker logs chi-router 2>&1 | grep UNCOUNTED_DELIVERY` finds them. `unknown` means the call timed out or its answer was lost, so it may have counted after all: check `sender_usage` before adding one.
 
 **Leave `SENDER_ALLOWANCES` off for now.** A sender is a key, and a new key costs nothing, so a free allowance per key is no limit at all: a sender past it makes another key. The free allowance needs a tie to an account (one that a payment or the operator stands behind) before it means anything. Until that exists, allowances stay off.
 

@@ -63,6 +63,14 @@ class SpacetimeError extends Error {
   }
 }
 
+/**
+ * True when a reducer answered with its `Err` (HTTP 530): it was rolled back and
+ * changed nothing. Any other failure (a timeout, a lost answer) may have committed.
+ */
+export function isReducerErr(err: unknown): boolean {
+  return err instanceof SpacetimeError && err.status === 530;
+}
+
 async function post(path: string, contentType: string, body: string): Promise<string> {
   const { default: fetch } = await import('node-fetch');
 
