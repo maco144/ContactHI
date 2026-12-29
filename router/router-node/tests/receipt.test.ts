@@ -115,18 +115,30 @@ test('it shows the decision and channel, no rule, and a new salt every time', as
   assert.equal(await verify(second.receipt, second.envelope, record), true);
 });
 
-test('the key may have spaces around it; retired DIDs must be did:chi keys', async () => {
+test('the key may have spaces around it; a refused retired DID is skipped by position', async () => {
   const { loadReceiptKey, retiredReceiptDids } = await import('../src/services/receipt');
   assert.equal(loadReceiptKey(` ${ROUTER_KEY}\n`)?.did, ROUTER_DID);
   assert.equal(loadReceiptKey('  '), null);
   const { config } = await import('../src/config');
   const c = config as { receipt_retired_dids: string };
   const before = c.receipt_retired_dids;
+  const OLD = open.recipient_did;
   try {
-    c.receipt_retired_dids = ` ${BLOCKED} , ${ROUTER_DID},`;
-    assert.deepEqual(retiredReceiptDids(), [BLOCKED, ROUTER_DID]);
-    c.receipt_retired_dids = 'did:chi:ABC';
-    assert.throws(() => retiredReceiptDids(), /ROUTER_RECEIPT_RETIRED_DIDS/);
+    c.receipt_retired_dids = ` ${BLOCKED} , ${OLD},`;
+    assert.deepEqual(retiredReceiptDids(), { dids: [BLOCKED, OLD], skipped: [] });
+    c.receipt_retired_dids = [
+      'did:chi:ABC', BLOCKED, ROUTER_KEY, `did:chi:${ROUTER_KEY.toUpperCase()}`, ROUTER_DID, OLD, BLOCKED,
+    ].join(',');
+    assert.deepEqual(retiredReceiptDids(), {
+      dids: [BLOCKED, OLD],
+      skipped: [
+        { entry: 1, reason: 'is not did:chi:<64 lowercase hex>' },
+        { entry: 3, reason: 'holds ROUTER_RECEIPT_KEY' },
+        { entry: 4, reason: 'holds ROUTER_RECEIPT_KEY' },
+        { entry: 5, reason: 'is the current receipt DID' },
+        { entry: 7, reason: 'repeats an earlier entry' },
+      ],
+    });
   } finally {
     c.receipt_retired_dids = before;
   }

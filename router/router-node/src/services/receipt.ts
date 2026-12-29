@@ -61,19 +61,35 @@ function receiptSigner() {
 /**
  * The DIDs of keys this router signed receipts with before (ROUTER_RECEIPT_RETIRED_DIDS,
  * comma-separated public DIDs), so receipts from before a key change can still be
- * checked. Throws when one is not a `did:chi:` key.
+ * checked. The list is only informative, so a refused entry is left out rather than
+ * stopping the router: one that is not a `did:chi:` key, one that holds the signing
+ * key (ROUTER_RECEIPT_KEY), the current receipt DID, or a repeat. `skipped` names a
+ * refused entry by its position (from 1) and why, never by its value, which could be
+ * a secret pasted into the wrong setting.
  */
-export function retiredReceiptDids(): string[] {
-  const dids = config.receipt_retired_dids.split(',').map((d) => d.trim()).filter(Boolean);
-  for (const did of dids) {
-    if (!isSenderDid(did)) throw new Error(`ROUTER_RECEIPT_RETIRED_DIDS: ${JSON.stringify(did)} is not did:chi:<64 lowercase hex>`);
-  }
-  return dids;
+export function retiredReceiptDids(): { dids: string[]; skipped: Array<{ entry: number; reason: string }> } {
+  const entries = config.receipt_retired_dids.split(',').map((d) => d.trim()).filter(Boolean);
+  const key = config.receipt_key.trim().toLowerCase();
+  const current = receiptDid();
+  const seen = new Set<string>();
+  const dids: string[] = [];
+  const skipped: Array<{ entry: number; reason: string }> = [];
+  entries.forEach((did, i) => {
+    const reason =
+      key && did.toLowerCase().includes(key) ? 'holds ROUTER_RECEIPT_KEY'
+      : !isSenderDid(did) ? 'is not did:chi:<64 lowercase hex>'
+      : did === current ? 'is the current receipt DID'
+      : seen.has(did) ? 'repeats an earlier entry'
+      : null;
+    seen.add(did);
+    if (reason) skipped.push({ entry: i + 1, reason });
+    else dids.push(did);
+  });
+  return { dids, skipped };
 }
 
-/** This router's receipt DID, or null when it issues none. Throws when a key or retired DID is malformed. */
+/** This router's receipt DID, or null when it issues none. Throws when the key is malformed. */
 export function checkReceiptKey(): string | null {
-  retiredReceiptDids();
   return receiptSigner()?.did ?? null;
 }
 

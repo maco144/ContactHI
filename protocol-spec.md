@@ -683,14 +683,18 @@ Router health check.
 {
   "status": "ok",
   "version": "1.0",
-  "registry": {"consent_enforcement": "router|unverified", "receipt_did": "did:chi:<key>|null"},
+  "registry": {
+    "consent_enforcement": "router|unverified",
+    "receipt_did": "did:chi:<key>|null",
+    "receipt_retired_dids": ["did:chi:<earlier key>"]
+  },
   "spacetimedb_connected": true,
   "nullcone_feed_fresh": true,
   "uptime_seconds": 86400
 }
 ```
 
-`receipt_did` is the key that signs this router's delivery receipts (§7.8), or `null` when it issues none.
+`receipt_did` is the key that signs this router's delivery receipts (§7.8), or `null` when it issues none. `receipt_retired_dids` lists the keys it signed receipts with before, so older receipts can still be checked; it is empty when there are none.
 
 `consent_enforcement` is `router` when this router could look up preferences recently, else `unverified`. A router MUST NOT claim that preferences are enforced on-chain.
 
