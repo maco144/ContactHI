@@ -10,6 +10,7 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm ci --omit=dev --ignore-scripts
 COPY --from=builder /app/dist ./dist
+COPY public ./public
 ENV NODE_ENV=production
 # The image's unprivileged user (uid 1000). The app writes no files; dist/ stays root-owned and read-only to it.
 USER node

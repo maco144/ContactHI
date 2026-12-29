@@ -26,6 +26,8 @@ export class FakeSpacetime {
   /** sender_did → delivered messages this month; update_ack counts the first `delivered` */
   delivered = new Map<string, number>();
   private counted = new Set<string>();
+  /** message_ids that `mark_inbox_read` marked */
+  read = new Set<string>();
   /** Signatures `use_request` has seen */
   usedRequests = new Set<string>();
   /** Function name (or `sql`) → [HTTP status, body], or 'silent', instead of the normal answer. */
@@ -89,6 +91,22 @@ export class FakeSpacetime {
       case 'write_agent_inbox':
         this.inbox.push(args);
         return [200, ''];
+      case 'list_inbox': {
+        // All of them on one page; `after` must be one of this recipient's.
+        const [did, unreadOnly, after] = args;
+        const mine = this.inbox.filter((m) => m[1] === did);
+        const start = after === '' ? 0 : mine.findIndex((m) => m[0] === after) + 1;
+        if (start === 0 && after !== '') return ok([1, []]);
+        const rows = mine.slice(start)
+          .map((m) => [...m, this.read.has(m[0])])
+          .filter((m) => !(unreadOnly && m[8]));
+        return ok([0, [rows, false]]);
+      }
+      case 'mark_inbox_read': {
+        const found = this.inbox.some((m) => m[0] === args[1] && m[1] === args[0]);
+        if (found) this.read.add(args[1]);
+        return ok(found);
+      }
       case 'sql': {
         // Only the acks lookup by message_id has rows: every stored message has an ack.
         const id = /^SELECT \* FROM acks WHERE message_id = '((?:[^']|'')*)'$/.exec(args[0])?.[1]?.replace(/''/g, "'");

@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<meta name="chi-router" content="{{ROUTER}}"/>
+<title>Your CHI inbox</title>
+<link rel="stylesheet" href="/me/me.css"/>
+</head>
+<body>
+<main>
+  <h1>Your CHI inbox</h1>
+  <p class="sub">Make a key, say who may write to you, read what they send. Your key stays in this browser; this router only sees what it signs.</p>
+
+  <section id="key">
+    <h2>1. Your key</h2>
+    <div id="no-key">
+      <button id="make-key">Make a new key</button>
+      <details>
+        <summary>I already have a key</summary>
+        <input id="seed-in" autocomplete="off" spellcheck="false" placeholder="64 characters, 0-9 and a-f"/>
+        <button id="use-key">Use this key</button>
+      </details>
+    </div>
+    <div id="has-key" hidden>
+      <p>Your address, for anyone who should write to you:</p>
+      <code id="did"></code>
+      <details>
+        <summary>Show my private key</summary>
+        <p class="warn">Anyone with this can read your messages and change your rules. Save it somewhere safe: without it, this address is lost.</p>
+        <code id="seed"></code>
+      </details>
+      <button id="forget" class="quiet">Forget the key in this browser</button>
+    </div>
+  </section>
+
+  <section id="rules" hidden>
+    <h2>2. Who may write to you</h2>
+    <p class="note">Messages that match a rule land in the inbox below. Saving replaces your earlier rules.</p>
+    <div id="rule-list"></div>
+    <button id="add-rule" class="quiet">Add a rule</button>
+    <label class="row">Everyone else
+      <select id="default-policy">
+        <option value="block">is refused</option>
+        <option value="allow">may write to the inbox</option>
+      </select>
+    </label>
+    <button id="save-rules">Sign and save my rules</button>
+  </section>
+
+  <section id="inbox" hidden>
+    <h2>3. Your messages</h2>
+    <div class="buttons">
+      <button id="refresh">Check for messages</button>
+      <button id="test" class="quiet">Send me a test message</button>
+    </div>
+    <ol id="messages"></ol>
+    <button id="more" class="quiet" hidden>Older messages</button>
+  </section>
+
+  <p id="status" role="status" aria-live="polite"></p>
+</main>
+<template id="rule">
+  <div class="rule">
+    <label>From <select class="sender-type"></select></label>
+    <label>About <select class="intent"></select></label>
+    <label>At most <input class="count" type="number" min="1" step="1" placeholder="no limit"/> a day</label>
+    <button class="remove quiet" aria-label="Remove this rule">Remove</button>
+  </div>
+</template>
+<template id="message">
+  <li>
+    <div class="meta"><span class="intent"></span> · <span class="when"></span></div>
+    <div class="from"></div>
+    <pre class="text"></pre>
+    <button class="mark quiet">Mark read</button>
+  </li>
+</template>
+<script src="/me/chi.js"></script>
+<script src="/me/me.js"></script>
+</body>
+</html>
