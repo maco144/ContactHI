@@ -338,3 +338,44 @@ test('text has a contrast of at least 4.5 in light and dark', async () => {
     assert.deepEqual(low, [], value);
   }
 });
+
+test('saved rules are never replaced unseen, duplicates are refused, and a key that cannot be read can be forgotten', async () => {
+  // The first read of the rules fails: saving shows them first instead of replacing them.
+  db.broken.get_preferences = [500, 'down'];
+  await makeKey(page).catch(() => undefined);
+  await page.until(`document.getElementById('rules-state').textContent.startsWith('Could not read')`);
+  delete db.broken.get_preferences;
+  const other = await browser.page();
+  await other.goto(`${url}/me`);
+  await other.until(`document.getElementById('rules-state').textContent.startsWith('No rules')`);
+  await addRule(other, '4');
+  await other.press('#save-rules');
+  assert.match(await answer(other, '#save-rules'), /Rules saved/);
+  other.close();
+  await page.press('#save-rules');
+  assert.equal(await answer(page, '#save-rules'), 'Not saved yet. These are your saved rules; change them and save again.');
+  assert.equal(await page.eval(`document.querySelector('#rule-list .count').value`), '4');
+  assert.equal(page.dialogs.length, 0);
+
+  await addRule(page, '');
+  await page.eval(`document.querySelector('#rule-list .rule:last-child .intent').value = 'inform'`);
+  await clearStatus(page);
+  await page.press('#save-rules');
+  assert.match(await answer(page, '#save-rules'), /^Rule 2 is for the same senders and messages as an earlier one/);
+
+  // "Read" stays disabled after marking.
+  await page.eval(`document.querySelector('#rule-list .rule:last-child .remove').click()`);
+  await page.press('#test');
+  await answer(page, '#test');
+  await page.press('#messages li .mark');
+  await page.until(`document.querySelector('#messages li .mark').textContent === 'Read'`);
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(await page.eval(`document.querySelector('#messages li .mark').getAttribute('aria-disabled')`), 'true');
+
+  await page.eval(`localStorage.setItem('chi.me.seed', 'zz')`);
+  await page.goto(`${url}/me`);
+  await page.until(`!document.getElementById('forget-broken').hidden`);
+  await page.press('#forget-broken');
+  await page.until(`document.readyState === 'complete' && document.getElementById('forget-broken')?.hidden && !localStorage.getItem('chi.me.seed')`);
+  assert.ok(await visible(page, '#make-key'));
+});

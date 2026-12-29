@@ -17,15 +17,17 @@ const PUBLIC = path.join(__dirname, '..', '..', 'public');
 const escapeAttr = (s: string) =>
   s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-const page = readFileSync(path.join(PUBLIC, 'me.html'), 'utf8')
-  .replace('{{ROUTER}}', escapeAttr(config.endpoint_url));
-
-const main = new URL(config.endpoint_url);
+// Read on first use: with ME_PAGE off, nothing here runs at startup.
+let page: string | undefined;
+const html = () =>
+  (page ??= readFileSync(path.join(PUBLIC, 'me.html'), 'utf8').replace('{{ROUTER}}', escapeAttr(config.endpoint_url)));
+let main: URL | undefined;
 
 // Only this router's own script, style and API: sender text cannot run.
 meRouter.use((req, res, next) => {
   // www.<this router> shows the same page at the address it signs for.
   const host = (req.headers.host ?? '').toLowerCase().replace(/:\d+$/, '');
+  main ??= new URL(config.endpoint_url);
   if (host === `www.${main.hostname}`) return res.redirect(301, main.origin + req.originalUrl);
   res.set({
     'Content-Security-Policy':
@@ -39,7 +41,7 @@ meRouter.use((req, res, next) => {
 });
 
 meRouter.get('/', (_req, res) => {
-  res.type('html').send(page);
+  res.type('html').send(html());
 });
 
 // Its script and style; the page itself only through the route above.

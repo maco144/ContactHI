@@ -26,6 +26,7 @@
   const $ = (id) => document.getElementById(id);
   let me = null;
   let current; // the record this page showed: undefined unknown, null none
+  let loading = false;
   let messages = [];
   let shown = 0;
 
@@ -81,7 +82,7 @@
     if (button.getAttribute('aria-disabled') === 'true') return;
     button.setAttribute('aria-disabled', 'true');
     try { await work(); } catch (err) { say(button, err.message || String(err), false); } finally {
-      button.removeAttribute('aria-disabled');
+      if (!button.dataset.done) button.removeAttribute('aria-disabled');
     }
   }
   const on = (el, work) => { el.onclick = () => busy(el, work); };
@@ -101,14 +102,17 @@
     const done = $('backed-up').checked;
     $('backup').classList.toggle('done', done);
     for (const id of ['rules', 'inbox']) $(id).hidden = !done;
-    if (done && current === undefined) loadRules().catch((err) => say($('save-rules'), err.message, false));
+    if (done && current === undefined && !loading) loadRules().catch((err) => say($('save-rules'), err.message, false));
   }
 
   /** Keeps `seed` unless this browser already holds a key: one tab never replaces another's. */
   async function keep(seed) {
     const held = store.get(SEED);
     if (held && held !== seed) {
-      await useKey(held);
+      await useKey(held).catch(() => {
+        $('forget-broken').hidden = false;
+        throw new Error('This browser holds a key that cannot be read, and it is not replaced. Forget it first.');
+      });
       $('copy-key').focus();
       say($('copy-key'), 'This browser already holds a key, made in another tab. This is that key; forget it first to use another.', false);
       return;
@@ -149,6 +153,11 @@
     else store.drop(backedUpKey(me.did));
     showBackup();
   };
+  $('forget-broken').onclick = () => {
+    if (!confirm('Forget the key kept in this browser that cannot be read? If it is your only copy, it is lost.')) return;
+    store.drop(SEED);
+    location.reload();
+  };
   $('forget').onclick = () => {
     if (!confirm('Forget the key in this browser? Without a copy of it, this address and its messages are lost.')) return;
     if (store.get(SEED) === me.seed) store.drop(SEED);
@@ -176,7 +185,14 @@
   }
 
   function readRules() {
+    const seen = new Set();
     return [...document.querySelectorAll('#rule-list .rule')].map((row, i) => {
+      const pair = `${row.querySelector('.sender-type').value} ${row.querySelector('.intent').value}`;
+      if (seen.has(pair)) {
+        row.querySelector('.sender-type').focus();
+        throw new Error(`Rule ${i + 1} is for the same senders and messages as an earlier one; only the first would count. Remove one.`);
+      }
+      seen.add(pair);
       const input = row.querySelector('.count');
       const count = input.value.trim();
       if (input.validity.badInput || (count && !/^[1-9][0-9]{0,8}$/.test(count))) {
@@ -221,22 +237,30 @@
   }
 
   async function loadRules() {
-    current = null;
+    current = undefined;
+    loading = true;
     $('rules-state').textContent = 'Reading your saved rules…';
     try { showRules(await storedRecord()); } catch (err) {
-      current = undefined;
       $('rules-state').textContent = err.message;
+    } finally {
+      loading = false;
     }
   }
 
   $('add-rule').onclick = () => addRule({ sender_type: 'any', intent: 'inform' }).querySelector('select').focus();
   on($('save-rules'), async () => {
     const button = $('save-rules');
+    if (loading) return say(button, 'Your saved rules are still being read. Save when they are shown.', false);
+    if (current === undefined) {
+      // They were never shown: show them first, so nothing is replaced unseen.
+      await loadRules();
+      if (current === undefined) throw new Error($('rules-state').textContent);
+      return say(button, 'Not saved yet. These are your saved rules; change them and save again.', false);
+    }
     const policy = $('default-policy').value;
     const rules = readRules();
     const stored = await storedRecord();
-    const seen = current === undefined ? undefined : current && current.created_at;
-    if ((stored && stored.created_at) !== seen) {
+    if ((stored && stored.created_at) !== (current && current.created_at)) {
       if (!confirm('Your rules were changed elsewhere (in another tab or on another device) since this page showed them. ' +
           'Replace them with the rules on this page?')) {
         showRules(stored);
@@ -268,6 +292,7 @@
       li.querySelector('.state').textContent = 'read';
       mark.textContent = 'Read';
       mark.setAttribute('aria-disabled', 'true');
+      mark.dataset.done = 'yes';
       mark.onclick = null;
     };
     if (m.read) return markRead();
@@ -311,13 +336,14 @@
     const unread_only = $('unread-only').checked;
     const found = new Map();
     let after = '';
+    let complete = false;
     for (let page = 0; page < MAX_PAGES; page++) {
       const r = await post('/v1/inbox/list', await Chi.request(me, 'inbox.list', ROUTER, { unread_only, ...(after && { after }) }));
       if (r.status === 404 && after) { after = ''; found.clear(); continue; } // it expired between pages: read again
       if (!r.ok) throw new Error(`Could not read your messages. ${plain(r)}`);
       const list = Array.isArray(r.body.messages) ? r.body.messages : [];
       for (const m of list) if (m && typeof m.message_id === 'string') found.set(m.message_id, m);
-      if (!r.body.has_more || !list.length) break;
+      if (!r.body.has_more || !list.length) { complete = true; break; }
       after = list[list.length - 1].message_id;
     }
     // Newest first.
@@ -325,6 +351,7 @@
     shown = 0;
     $('messages').replaceChildren();
     showMore();
+    if (!complete) throw new Error(`Only ${found.size} messages could be read in one go. Mark some read and use "Unread only".`);
   }
 
   function showMore() {
@@ -355,7 +382,7 @@
     const envelope = await Chi.envelope(sender, 'AA', me.did, 'inform.test', 'This is a test message. Your rules let it through.');
     const r = await post('/v1/send', envelope);
     if (r.body.reason === 'RECIPIENT_NOT_FOUND') return say(button, plain(r), false);
-    if (r.status === 403) return say(button, `Your rules refused the test message (${r.body.reason}).`, false);
+    if (r.body.error === 'PERMISSION_DENIED') return say(button, `Your rules refused the test message (${r.body.reason}).`, false);
     if (!r.ok) return say(button, `The test message was not sent. ${plain(r)}`, false);
     if (r.body.status !== 'delivered') {
       return say(button, 'The router accepted the test message but could not deliver it to your inbox yet. Check again later.', false);
@@ -380,7 +407,10 @@
     $('key').hidden = false;
     const seed = store.get(SEED);
     if (seed) {
-      await useKey(seed).catch((err) => say($('make-key'), `Could not load your saved key: ${err.message}`, false));
+      await useKey(seed).catch((err) => {
+        $('forget-broken').hidden = false;
+        say($('make-key'), `Could not load the key kept in this browser: ${err.message}`, false);
+      });
     }
   })();
 })();

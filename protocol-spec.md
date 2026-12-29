@@ -617,7 +617,7 @@ A recipient registers or replaces its preferences. The request body is the signe
 
 #### POST /v1/preferences/get
 
-A recipient reads back its own stored record. The request is signed and checked like an inbox request below, with `"action": "preferences.get"` and no other fields. **Response (200 OK):** `{"record": <the signed record>}`, or `{"record": null}` when none is stored or the stored one is not validly signed by this recipient (the router does not apply such a record either).
+A recipient reads back its own stored record. The request is signed and checked like an inbox request below, with `"action": "preferences.get"`; it needs no other fields. **Response (200 OK):** `{"record": <the signed record>}`, or `{"record": null}` when none is stored or the stored one is not validly signed by this recipient (the router does not apply such a record either).
 
 #### POST /v1/inbox/list and POST /v1/inbox/read
 
