@@ -178,8 +178,18 @@ sendRouter.post('/', validateEnvelope, verifySender, async (req: Request, res: R
       deliveryResult.success ? undefined : deliveryResult.error
     );
   } catch (err) {
-    console.warn('[send] Failed to update ack in SpacetimeDB:', err);
-    // Non-fatal: message was delivered; ack will be reconciled by expire_messages
+    // Non-fatal for the sender, but nothing fixes the ack later: it stays
+    // `pending` until expire_messages, and a delivery is counted toward the
+    // sender's allowance only by this call. Logged with a fixed tag to find it.
+    if (deliveryResult.success) {
+      console.error(
+        `[send] UNCOUNTED_DELIVERY message_id=${message_id} sender=${sender_did} ` +
+          `channel=${deliveryResult.channel}: update_ack failed, so not counted in sender_usage:`,
+        err
+      );
+    } else {
+      console.warn(`[send] update_ack failed for message_id=${message_id}:`, err);
+    }
   }
 
   // ------------------------------------------------------------------

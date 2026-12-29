@@ -26,6 +26,8 @@ export class FakeSpacetime {
   /** sender_did → delivered messages this month; update_ack counts the first `delivered` */
   delivered = new Map<string, number>();
   private counted = new Set<string>();
+  /** Signatures `use_request` has seen */
+  usedRequests = new Set<string>();
   /** Function name (or `sql`) → [HTTP status, body], or 'silent', instead of the normal answer. */
   broken: Record<string, [number, string] | 'silent'> = {};
 
@@ -80,6 +82,10 @@ export class FakeSpacetime {
         const plan = this.plans.get(args[0]);
         return ok([plan === undefined ? [1, []] : [0, plan], this.delivered.get(args[0]) ?? 0]);
       }
+      case 'use_request':
+        if (this.usedRequests.has(args[0])) return ok(false);
+        this.usedRequests.add(args[0]);
+        return ok(true);
       case 'write_agent_inbox':
         this.inbox.push(args);
         return [200, ''];

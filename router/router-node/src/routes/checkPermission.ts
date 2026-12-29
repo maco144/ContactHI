@@ -55,6 +55,8 @@ checkPermissionRouter.post('/', async (req: Request, res: Response) => {
     );
 
     // Undefined unless SENDER_ALLOWANCES=on. Asked only when the recipient allows it.
+    // This request is not signed, so it says whether the message may be sent and
+    // nothing more: the sender's numbers are at the signed POST /v1/allowance.
     const allowance = permission.granted && rate.allowed ? await checkAllowance(sender_did) : undefined;
     const allowanceOk = allowance?.allowed ?? true;
 
@@ -69,7 +71,6 @@ checkPermissionRouter.post('/', async (req: Request, res: Response) => {
       ...(rate.limit != null
         ? { rate_limit: rate.limit, rate_limit_remaining: rate.remaining ?? 0 }
         : {}),
-      ...(allowance ? { allowance: allowance.allowance, allowance_remaining: allowance.remaining } : {}),
     });
   } catch (err) {
     console.error('[check-permission] failed:', err);
