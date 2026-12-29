@@ -63,6 +63,14 @@ class SpacetimeError extends Error {
   }
 }
 
+/**
+ * True when a reducer answered with its `Err` (HTTP 530): it was rolled back and
+ * changed nothing. Any other failure (a timeout, a lost answer) may have committed.
+ */
+export function isReducerErr(err: unknown): boolean {
+  return err instanceof SpacetimeError && err.status === 530;
+}
+
 async function post(path: string, contentType: string, body: string): Promise<string> {
   const { default: fetch } = await import('node-fetch');
 
@@ -267,6 +275,20 @@ export async function countMessagesInWindow(
   // Any other answer must not read as "none sent".
   if (!Number.isSafeInteger(count)) throw new Error('SpacetimeDB count_messages_since: unexpected answer');
   return count as number;
+}
+
+/**
+ * A sender's plan (null: none, the free plan) and its delivered messages in
+ * the current UTC month, counted by the module when an ack turns `delivered`.
+ */
+export async function getSenderMonth(sender_did: string): Promise<{ plan: string | null; delivered: number }> {
+  // Positional, in the order of `SenderMonth` in lib.rs.
+  const answer = await callProcedure<unknown>('sender_month', [sender_did]);
+  const [plan, delivered] = Array.isArray(answer) ? [unwrapOption(answer[0]), answer[1]] : [];
+  if ((plan !== null && typeof plan !== 'string') || !Number.isSafeInteger(delivered)) {
+    throw new Error('SpacetimeDB sender_month: unexpected answer');
+  }
+  return { plan: plan as string | null, delivered: delivered as number };
 }
 
 /**

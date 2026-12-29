@@ -131,14 +131,15 @@ npm run lint           # eslint
 - Every reducer and procedure accepts only identities listed in `authorized_routers`; the
   router sends its token (`SPACETIMEDB_TOKEN`) on every request
 - `acks` and `router_nodes` are public (delivery tracking, peer discovery). `messages`,
-  `message_threads`, `agent_inbox`, `used_requests`, `preferences`, `preference_cache` and `authorized_routers` are private:
+  `message_threads`, `agent_inbox`, `used_requests`, `preferences`, `preference_cache`, `authorized_routers`,
+  `sender_usage` and `sender_plans` are private:
   over SQL only the database owner can read them
 - The owner adds and removes routers with `spacetime sql` — steps in
   `router/router-node/README.md`. There is no reducer for it: a module cannot look up its
   owner, and `init` does not run when an existing database is updated
 - Nodes heartbeat every 60s; stale after 5min
 - Tables: `messages`, `message_threads`, `acks`, `preferences`, `preference_cache` (not used), `router_nodes`, `agent_inbox`,
-  `used_requests`, `authorized_routers`
+  `used_requests`, `authorized_routers`, `sender_usage`, `sender_plans`
 
 **Engine and ABI (learned the hard way, 2026-09-01):**
 - `Cargo.toml` pins `spacetimedb = "=2.0.4"` to match the engine byte for byte. `"2.0"`
@@ -169,6 +170,20 @@ consume the sender's own allowance. Messages without a limit use `submit_message
 by the time the router accepted the message, never by the sender's `created_at`. When it fails, the
 answer is 503.
 
+### Sender allowances (services/allowance.ts), off by default
+`update_ack` counts a message in `sender_usage` on its first `delivered`, per `sender_did` and UTC
+month (`month_of()` in `lib.rs`). Failed, refused and repeated messages do not count; recipients
+never do. A sender's plan is a row in `sender_plans` that only the owner writes (SQL); no row is
+`free`, an unknown plan too. Allowances per plan sit in `PLANS`, placeholders. Only with
+`SENDER_ALLOWANCES=on` do `/v1/send` (429 `ALLOWANCE_EXCEEDED`) and `/v1/check-permission`
+(`reason: 'ALLOWANCE_EXCEEDED'`, no numbers: it is unsigned) refuse, and the sender reads its own
+numbers at `POST /v1/allowance` (signed, `routes/allowance.ts`; the route exists only then); off,
+`sender_month` is never called. Keep it off until the free allowance is tied to an account: a new key
+is free. A delivery whose `update_ack` fails is not counted and is logged as `UNCOUNTED_DELIVERY`.
+Deploy: module first (no `--delete-data`; counting starts then), then router; the way back is the old
+router on the new module. It counts delivered
+messages, so messages in flight at once can go a few over. A failed count is 503.
+
 ### Delivery Channel Ordering
 Router tries channels in the order declared in the recipient's preference rules. First success wins. Each is tried once: there is no retry, so a message where every channel failed stays `failed`. When `default_policy: allow` decides, the channel is `agent-inbox` (SpacetimeDB write).
 
@@ -184,6 +199,7 @@ Router tries channels in the order declared in the recipient's preference rules.
 | `GET` | `/v1/status/:message_id` | Poll delivery status |
 | `POST` | `/v1/inbox/list` | A recipient lists its own agent inbox (signed) |
 | `POST` | `/v1/inbox/read` | A recipient marks one message read (signed) |
+| `POST` | `/v1/allowance` | A sender reads its own plan allowance (signed; only with `SENDER_ALLOWANCES=on`) |
 | `GET` | `/v1/health` | Node health + capabilities |
 | `GET` | `/v1/ready` | 200 only if this router can use SpacetimeDB now, else 503 |
 | `GET` | `/` | Root info page |
@@ -233,6 +249,7 @@ returns 409 `DUPLICATE_MESSAGE` without delivering or touching the first ack.
 | `SPACETIMEDB_URL` | `http://localhost:3000` | |
 | `SPACETIMEDB_DB` | `contacthi` | |
 | `SPACETIMEDB_TOKEN` | — | **Required** — this router's identity token; the identity must be in `authorized_routers` |
+| `SENDER_ALLOWANCES` | off | `on`: refuse senders past their plan's monthly allowance |
 | `ROUTER_RECEIPT_KEY` | — | Hex Ed25519 private key that signs delivery receipts; unset means no receipts, malformed stops startup |
 | `ROUTER_RECEIPT_RETIRED_DIDS` | — | Comma-separated public `did:chi:` DIDs of earlier receipt keys, shown in `/v1/health`; never a leaked one |
 | `NULLCONE_URL` | `https://nullcone.example.com` | Fails open if unavailable |
@@ -341,7 +358,7 @@ The form on chi.contact posts to `/api/contact`, which the web server passes to 
 - `scripts/test-spacetime.sh` runs the module and the router against a throwaway local
   engine: caller checks on every reducer and procedure, table access, send → status → inbox. Run it when you
   change either side; a new reducer or procedure must be added to its `CALLS` or `PROCEDURES` list or it fails
-- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 81 tests):
+- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 84 tests):
   `consent.test.ts` runs a real router process against a fake SpacetimeDB (`fakeSpacetime.ts`);
   `preferences.test.ts` checks registration and the meaning of every rule;
   `send.test.ts` checks sender signatures on `/v1/send` with envelopes from the SDK;

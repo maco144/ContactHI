@@ -7,6 +7,7 @@ import { statusRouter } from './routes/status';
 import { checkPermissionRouter } from './routes/checkPermission';
 import { inboxRouter } from './routes/inbox';
 import { preferencesRouter } from './routes/preferences';
+import { allowanceRouter } from './routes/allowance';
 import { installRateLimit } from './middleware/rateLimit';
 import { installJsonBody } from './middleware/jsonBody';
 import { registerNode, startHeartbeat, startExpirySweep } from './services/spacetime';
@@ -29,6 +30,8 @@ app.use('/v1/status', statusRouter);
 app.use('/v1/check-permission', checkPermissionRouter);
 app.use('/v1/inbox', inboxRouter);
 app.use('/v1/preferences', preferencesRouter);
+// Off (the default), there is no such route and nothing is read.
+if (config.sender_allowances) app.use('/v1/allowance', allowanceRouter);
 
 // Root — node info page
 app.get('/', (_req, res) => {

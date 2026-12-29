@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { MAX_DID_LENGTH } from '../middleware/validate';
 import { isSenderDid } from '../middleware/verifySender';
 import { checkPermissionWithRateLimit } from '../services/rateLimit';
+import { checkAllowance } from '../services/allowance';
 
 export const checkPermissionRouter = Router();
 
@@ -53,14 +54,20 @@ checkPermissionRouter.post('/', async (req: Request, res: Response) => {
       intent
     );
 
+    // Undefined unless SENDER_ALLOWANCES=on. Asked only when the recipient allows it.
+    // This request is not signed, so it says whether the message may be sent and
+    // nothing more: the sender's numbers are at the signed POST /v1/allowance.
+    const allowance = permission.granted && rate.allowed ? await checkAllowance(sender_did) : undefined;
+    const allowanceOk = allowance?.allowed ?? true;
+
     // A sender at its ceiling is not allowed to send right now, and saying
     // otherwise here only to refuse at /v1/send would be the worse answer.
-    const allowed = permission.granted && rate.allowed;
+    const allowed = permission.granted && rate.allowed && allowanceOk;
 
     return res.status(200).json({
       allowed,
-      allowed_channels: permission.granted && rate.allowed ? permission.allowed_channels : [],
-      reason: rate.allowed ? permission.reason : 'RATE_LIMIT_EXCEEDED',
+      allowed_channels: allowed ? permission.allowed_channels : [],
+      reason: !rate.allowed ? 'RATE_LIMIT_EXCEEDED' : !allowanceOk ? 'ALLOWANCE_EXCEEDED' : permission.reason,
       ...(rate.limit != null
         ? { rate_limit: rate.limit, rate_limit_remaining: rate.remaining ?? 0 }
         : {}),

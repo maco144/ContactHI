@@ -609,7 +609,7 @@ Ask the router whether a sender may contact a recipient, without sending anythin
 }
 ```
 
-The router decides exactly as for `/v1/send`, by Section 5.3. A router that cannot read the record, or the count for a rate limit, MUST answer 503 `REGISTRY_UNAVAILABLE` rather than returning a default. For a recipient without preferences the answer is `allowed: false` with `reason: "RECIPIENT_NOT_FOUND"`.
+The router decides exactly as for `/v1/send`, by Section 5.3. A router that cannot read the record, or the count for a rate limit, MUST answer 503 `REGISTRY_UNAVAILABLE` rather than returning a default. For a recipient without preferences the answer is `allowed: false` with `reason: "RECIPIENT_NOT_FOUND"`. On a router that limits senders by plan, a sender whose allowance is used up gets `allowed: false` with `reason: "ALLOWANCE_EXCEEDED"`. This request is not signed, so its answer MUST NOT carry the sender's plan or allowance numbers: those are for the sender alone, at `/v1/allowance`.
 
 #### POST /v1/preferences
 
@@ -654,6 +654,25 @@ The router MUST refuse a request that:
 ```
 
 For `inbox.read`: `{"message_id": "<uuid>", "read": true}`, or 404 `MESSAGE_NOT_FOUND` when this inbox has no such message. The router MUST NOT reveal that the message is in another inbox.
+
+#### POST /v1/allowance
+
+Only on a router that limits senders by plan; elsewhere the route does not exist (404). A sender reads its own plan and what is left of it this calendar month (UTC). The request is signed and checked like an inbox request above, with `"action": "allowance.get"` and the key in `sender_did` instead of `recipient_did`:
+
+```json
+{
+  "action": "allowance.get",
+  "router": "<the URL of the router the request is sent to>",
+  "sender_did": "did:chi:<ed25519-public-key-hex>",
+  "created_at": 1788390000000,
+  "signature": "<ed25519-signature-hex>"
+}
+```
+
+**Response (200 OK):** `resets_in` is the seconds until the next month.
+```json
+{ "sender_did": "did:chi:…", "plan": "free", "allowance": 1000, "allowance_remaining": 999, "resets_in": 86400 }
+```
 
 #### GET /v1/health
 
@@ -909,6 +928,7 @@ All error codes are returned as strings in the `error` field of error responses.
 | `SENDER_PROOF_INVALID` | 400 | Planned (Section 4.4). The ZK proof in `sender.proof` failed verification. The sender cannot prove their claimed entity type. |
 | `SENDER_BLOCKLISTED` | 403 | The sender's DID or IP appears in the Nullcone threat feed. |
 | `RATE_LIMIT_EXCEEDED` | 429 | The sender has exceeded the rate limit configured by the recipient for this rule. Includes `retry_after` field. |
+| `ALLOWANCE_EXCEEDED` | 429 | Only on a router that limits senders by plan: the sender's plan covers no more delivered messages this calendar month (UTC). Includes `retry_after`, the seconds until the next month. Recipients are never limited by plan. |
 | `TTL_EXPIRED` | 400 | The message TTL elapsed before delivery was possible. |
 | `CHANNEL_UNAVAILABLE` | 503 | No permitted delivery channel is currently available or reachable. |
 | `ENVELOPE_INVALID` | 400 | The envelope is missing required fields or has malformed values. |

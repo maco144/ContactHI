@@ -46,6 +46,7 @@ The server starts on port 3001 by default. `npm test` runs the SDK in `../../sdk
 | `SPACETIMEDB_URL` | `http://localhost:3000` | SpacetimeDB server URL |
 | `SPACETIMEDB_DB` | `contacthi` | SpacetimeDB database name |
 | `SPACETIMEDB_TOKEN` | _(required)_ | This router's SpacetimeDB identity token — see [Connecting to SpacetimeDB](#connecting-to-spacetimedb) |
+| `SENDER_ALLOWANCES` | off | `on` refuses a sender whose plan's monthly allowance of delivered messages is used up (429 `ALLOWANCE_EXCEEDED`). Plans and allowances: `src/services/allowance.ts` |
 | `ROUTER_RECEIPT_KEY` | _(none)_ | Hex Ed25519 private key (64 hex characters) that signs delivery receipts (protocol-spec.md §7.8). Unset: no receipts. A malformed key stops the router at startup. A secret |
 | `ROUTER_RECEIPT_RETIRED_DIDS` | _(none)_ | Comma-separated public DIDs (`did:chi:<64 hex>`) of receipt keys used before, shown in `/v1/health` as `registry.receipt_retired_dids` so older receipts can be checked. Never list a leaked key. A malformed one stops the router at startup |
 | `NULLCONE_URL` | `https://nullcone.example.com` | Nullcone threat feed API base URL |
@@ -433,4 +434,24 @@ Senders can contact any router node — the node that accepts a message records 
 
 4. Set `SPACETIMEDB_URL`, `SPACETIMEDB_DB` and `SPACETIMEDB_TOKEN`, then start the router. It calls `register_node` on startup and begins submitting messages.
 
-The module accepts calls only from identities in `authorized_routers`. The `acks` and `router_nodes` tables are public, so any client can subscribe to delivery status or discover peers over WebSocket. `messages`, `message_threads`, `agent_inbox`, `used_requests`, `preferences` and `preference_cache` are private and readable only by the database owner.
+A sender's plan is a row in `sender_plans`; no row is the free plan. Only the owner writes it, as above:
+
+```bash
+spacetime sql --server local contacthi \
+  "INSERT INTO sender_plans (sender_did, plan) VALUES ('did:chi:<sender key>', 'pro')"
+```
+
+`sender_usage` counts each sender's delivered messages per UTC month, always; the router refuses on it only with `SENDER_ALLOWANCES=on`. Then a sender reads its own numbers at `POST /v1/allowance`, signed with its key (protocol-spec.md §7.3); `/v1/check-permission` says only whether the message may be sent.
+
+A delivery whose `update_ack` call fails is not counted. The router logs it as `[send] UNCOUNTED_DELIVERY message_id="…" sender=… channel=… counted=no|unknown`, and `docker logs chi-router 2>&1 | grep UNCOUNTED_DELIVERY` finds them. `unknown` means the call timed out or its answer was lost, so it may have counted after all: check `sender_usage` before adding one.
+
+**Leave `SENDER_ALLOWANCES` off for now.** A sender is a key, and a new key costs nothing, so a free allowance per key is no limit at all: a sender past it makes another key. The free allowance needs a tie to an account (one that a payment or the operator stands behind) before it means anything. Until that exists, allowances stay off.
+
+**Deploying the module with `sender_usage` and `sender_plans`.** Module first, then the router:
+
+1. Publish the new module over the old one, as in step 1 above, **without `--delete-data`**: the two new tables are added in place and every other row stays. Counting starts at this publish; nothing delivered before it is counted.
+2. Then deploy the router. Without `SENDER_ALLOWANCES=on` it reads nothing new.
+
+The way back is the old router on the new module: it works as before, and the module goes on counting. The old module cannot be published over the new one, because removing a table is not a migration `spacetime publish` makes. Never pass `--delete-data`: it deletes every message, preference and ack.
+
+The module accepts calls only from identities in `authorized_routers`. The `acks` and `router_nodes` tables are public, so any client can subscribe to delivery status or discover peers over WebSocket. `messages`, `message_threads`, `agent_inbox`, `used_requests`, `preferences`, `preference_cache`, `sender_usage` and `sender_plans` are private and readable only by the database owner.

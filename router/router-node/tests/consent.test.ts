@@ -8,6 +8,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
 import { ChiClient, didFromPrivateKey, Preferences, signEnvelope, signPreferences } from '../../../sdk/src';
+import { signObject } from '../../../sdk/src/envelope';
 import { FakeSpacetime, listen } from './fakeSpacetime';
 
 // --- helpers ----------------------------------------------------------------
@@ -25,6 +26,8 @@ async function freePort(): Promise<number> {
 }
 
 const routers: ChildProcess[] = [];
+/** router URL → everything it printed so far */
+const logs = new Map<string, () => string>();
 const db = new FakeSpacetime();
 let dbUrl: string;
 
@@ -50,6 +53,7 @@ async function startRouter(env: Record<string, string> = {}): Promise<string> {
   router.stdout.on('data', (d) => (log += d));
   router.stderr.on('data', (d) => (log += d));
   const url = `http://127.0.0.1:${port}`;
+  logs.set(url, () => log);
   for (let i = 0; i < 300; i++) {
     if (router.exitCode !== null) break;
     if (await fetch(`${url}/v1/health`).then((r) => r.ok, () => false)) return url;
@@ -107,6 +111,13 @@ const enforcement = async () =>
 const register = (prefs: Preferences) =>
   new ChiClient({ router_url: url, private_key: READER_KEY }).preferences.set(prefs);
 
+/** A request for POST /v1/allowance, signed by `key` as the sender. */
+async function allowanceRequest(url: string, changes: object = {}, key = KEY) {
+  // Without NODE_ENDPOINT_URL a router calls itself http://localhost:<port>.
+  const router = url.replace('//127.0.0.1:', '//localhost:');
+  return signObject({ action: 'allowance.get', router, sender_did: sender, created_at: Date.now(), ...changes }, key);
+}
+
 // --- tests: one router throughout, started without any consent setting -------
 
 let url: string;
@@ -121,6 +132,8 @@ beforeEach(() => {
   db.messages.clear();
   db.inbox = [];
   db.broken = {};
+  db.plans.clear();
+  db.delivered.clear();
 });
 after(async () => {
   routers.forEach((router) => router.kill());
@@ -324,4 +337,105 @@ test('a webhook to an internal address fails and the next channel is tried, with
   await register(via(['webhook']));
   const only = await ask(reader);
   assert.deepEqual([only.send.status, only.send.body.status, only.send.body.delivery_error], [202, 'pending', 'WEBHOOK_FAILED']);
+});
+
+test('allowances off (the default): no plan or count is read, however much was delivered', async () => {
+  await register(ALLOW_AA);
+  db.delivered.set(sender, 1_000_000);
+  db.broken.sender_month = [500, 'must not be asked'];
+  const { check, send, calls } = await ask(reader);
+  assert.deepEqual([check.body.allowed, 'allowance' in check.body], [true, false]);
+  assert.deepEqual([send.status, send.body.status], [202, 'delivered']);
+  assert.ok(!calls.includes('sender_month'));
+  const mine = await post(`${url}/v1/allowance`, await allowanceRequest(url));
+  assert.deepEqual([mine.status, mine.body.error], [404, 'NOT_FOUND'], 'no such route');
+});
+
+test('allowances on: delivered messages count per sender and plan, recipients are never asked', async () => {
+  const billed = await startRouter({ SENDER_ALLOWANCES: 'on' });
+  await register(ALLOW_AA);
+  const question = { sender_did: sender, sender_type: 'AA', recipient_did: reader, intent: 'inform.test' };
+  const sendVia = async (message_id = `a${nextId++}`) => post(`${billed}/v1/send`, await signEnvelope({
+    ...question, version: '1.0', message_id, payload: 'hi', payload_type: 'text/plain',
+    created_at: Date.now(), ttl_seconds: 300,
+  } as any, KEY));
+  const checkVia = () => post(`${billed}/v1/check-permission`, question);
+
+  // One delivered message counts once; a repeated message_id is refused and does not count.
+  assert.equal((await sendVia('once')).status, 202);
+  assert.equal((await sendVia('once')).status, 409);
+  assert.equal(db.delivered.get(sender), 1);
+  const first = await checkVia();
+  assert.deepEqual(first.body, { allowed: true, allowed_channels: ['agent-inbox'], reason: first.body.reason },
+    'check-permission is not signed: it tells nobody the numbers');
+  const mine = await post(`${billed}/v1/allowance`, await allowanceRequest(billed));
+  assert.equal(mine.status, 200);
+  assert.deepEqual({ ...mine.body, resets_in: 0 },
+    { sender_did: sender, plan: 'free', allowance: 1_000, allowance_remaining: 999, resets_in: 0 });
+  assert.ok(mine.body.resets_in > 0 && mine.body.resets_in <= 31 * 86_400);
+
+  // No plan is the free plan; at its allowance the sender is refused, nothing stored.
+  db.delivered.set(sender, 1_000);
+  db.messages.clear();
+  const check = await checkVia();
+  assert.deepEqual(check.body, { allowed: false, allowed_channels: [], reason: 'ALLOWANCE_EXCEEDED' });
+  const refused = await sendVia();
+  assert.deepEqual([refused.status, refused.body.error, refused.body.allowance], [429, 'ALLOWANCE_EXCEEDED', 1_000]);
+  assert.equal(refused.headers.get('retry-after'), String(refused.body.retry_after));
+  assert.ok(refused.body.retry_after > 0 && refused.body.retry_after <= 31 * 86_400);
+  assert.equal(db.messages.size, 0, 'nothing stored');
+
+  // A plan the operator set raises it; an unknown plan is the free plan.
+  db.plans.set(sender, 'pro');
+  assert.equal((await sendVia()).status, 202);
+  db.plans.set(sender, 'no-such-plan');
+  assert.equal((await sendVia()).status, 429);
+
+  // A failed delivery does not count.
+  db.plans.set(sender, 'pro');
+  db.broken.write_agent_inbox = [500, 'broken'];
+  const before = db.delivered.get(sender);
+  assert.equal((await sendVia()).body.status, 'pending');
+  assert.equal(db.delivered.get(sender), before);
+  db.broken = {};
+
+  // A delivery whose ack cannot be written is not counted, and the log says so.
+  db.broken.update_ack = [530, 'broken'];
+  const lost = await sendVia('lost');
+  db.broken = {};
+  assert.deepEqual([lost.status, lost.body.status, db.delivered.get(sender)], [202, 'delivered', before]);
+  const logged = new RegExp(`UNCOUNTED_DELIVERY message_id="lost" sender=${sender} channel=agent-inbox counted=no`);
+  for (let i = 0; i < 50 && !logged.test(logs.get(billed)!()); i++) await new Promise((r) => setTimeout(r, 100));
+  assert.match(logs.get(billed)!(), logged);
+
+  // A count that cannot be read refuses, and stores nothing.
+  db.messages.clear();
+  for (const answer of [[500, 'broken'], [200, '[1,"refused"]'], [200, '[0,[[1,[]],"x"]]'], [200, '[0,7]']] as Array<[number, string]>) {
+    db.broken.sender_month = answer;
+    const read = await post(`${billed}/v1/allowance`, await allowanceRequest(billed));
+    assert.deepEqual([(await sendVia()).status, (await checkVia()).status, read.status], [503, 503, 503], JSON.stringify(answer));
+  }
+  assert.equal(db.messages.size, 0, 'nothing stored');
+
+  // The recipient's own requests are free: registering works with the count broken.
+  await new ChiClient({ router_url: billed, private_key: READER_KEY }).preferences.set(ALLOW_AA); // throws if refused
+});
+
+test('allowances on: only the sender, in a signed request made for this router, reads its numbers', async () => {
+  const billed = await startRouter({ SENDER_ALLOWANCES: 'on', NODE_ENDPOINT_URL: 'https://router.test' });
+  db.plans.set(sender, 'pro');
+  const ask = async (request: object) => post(`${billed}/v1/allowance`, request);
+  const signed = await allowanceRequest('https://router.test');
+  assert.deepEqual([(await ask(signed)).status, (await ask(signed)).body.error], [200, 'REQUEST_REPLAYED']);
+  const refusals = [
+    [await allowanceRequest('https://other.test'), 'WRONG_ROUTER'],
+    [await allowanceRequest('https://router.test', { action: 'inbox.list' }), 'INVALID_ACTION'],
+    [{ ...(await allowanceRequest('https://router.test')), sender_did: reader }, 'SIGNATURE_INVALID'],
+    [await allowanceRequest('https://router.test', { created_at: Date.now() - 600_000 }), 'REQUEST_EXPIRED'],
+    [await allowanceRequest('https://router.test', {}, READER_KEY), 'SIGNATURE_INVALID'],
+  ] as const;
+  for (const [request, error] of refusals) {
+    const answer = await ask(request);
+    assert.deepEqual([answer.status, answer.body.error, 'plan' in answer.body], [400, error, false], error);
+  }
 });
