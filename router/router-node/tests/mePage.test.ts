@@ -524,3 +524,81 @@ test('a save whose answer was lost is not "changed elsewhere"; "Unread only" dur
   assert.equal(await text(page, '#messages li .text'), 'b');
   assert.deepEqual(page.errors, []);
 });
+
+test('an address pasted without "did:chi:" is refused; a key with no address beside it asks first', async () => {
+  const did = await makeKey(page);
+  const seed = await page.eval<string>(`localStorage.getItem('chi.me.seed')`);
+  const use = async (pasted: string, keepSeed = '') => {
+    await page.eval(`localStorage.clear()`);
+    await page.goto(`${url}/me`);
+    // A key held in this browser, by another tab.
+    if (keepSeed) await page.eval(`localStorage.setItem('chi.me.seed', ${JSON.stringify(keepSeed)})`);
+    await page.eval(`document.querySelector('#no-key details').open = true`);
+    await page.eval(`document.getElementById('seed-in').focus()`);
+    await page.type(pasted);
+    await page.press('#use-key');
+  };
+  const pub = did.slice('did:chi:'.length);
+  for (const [pasted, held] of [[pub, seed], [`Address: ${did}\n${pub}\n`, '']]) {
+    await use(pasted, held);
+    assert.match(await answer(page, '#use-key'), /^That is your address, which is public/);
+    assert.equal(await page.eval(`localStorage.getItem('chi.me.seed')`), held || null);
+  }
+  assert.deepEqual(page.dialogs, []);
+
+  // Any other 64 characters make a key: it says whose, and asks.
+  page.answer = false;
+  await use(pub);
+  assert.match(page.dialogs[0], /^This private key opens the inbox of did:chi:[0-9a-f]{64}\. If that is not your address/);
+  assert.doesNotMatch(page.dialogs[0], new RegExp(did));
+  assert.match(await answer(page, '#use-key'), /^Not used\. That key belongs to did:chi:/);
+  assert.equal(await page.eval(`localStorage.getItem('chi.me.seed')`), null);
+  page.answer = true;
+  page.dialogs = [];
+  await use(seed);
+  assert.equal(page.dialogs.length, 1);
+  assert.match(page.dialogs[0], new RegExp(`inbox of ${did}\\.`));
+  await page.until(`document.getElementById('did').textContent`);
+  assert.equal(await text(page, '#did'), did);
+  assert.equal(await page.eval(`localStorage.getItem('chi.me.seed')`), seed);
+  assert.deepEqual(page.errors, []);
+});
+
+test('a later check, "Unread only" and a test message ask only for what is new', async () => {
+  const did = await makeKey(page);
+  await addRule(page, '');
+  await page.press('#save-rules');
+  assert.match(await answer(page, '#save-rules'), /^Rules saved/);
+  const from = 'did:chi:' + 'ab'.repeat(32);
+  const at = (id: string, created: number) => [id, did, from, 'AA', 'inform.x', 'text/plain', JSON.stringify(id), created];
+  db.inbox = Array.from({ length: 120 }, (_, i) => at(`m${i}`, 10_000 + i));
+  db.inboxPage = 50;
+  const lists = async (button: string, expect: RegExp) => {
+    const start = db.calls.filter((c) => c === 'list_inbox').length;
+    await clearStatus(page);
+    if (button === '#unread-only') await page.eval(`document.getElementById('unread-only').click()`);
+    else await page.press(button);
+    assert.match(await answer(page, button), expect);
+    return db.calls.filter((c) => c === 'list_inbox').length - start;
+  };
+  assert.equal(await lists('#refresh', /^120 messages, 120 unread\.$/), 3);
+  assert.equal(await lists('#refresh', /^120 messages, 120 unread\.$/), 1);
+
+  // New messages; one dated just now is read again by the next check, and so shows it read elsewhere.
+  db.inbox.push(at('m120', 10_000 + 120), at('recent', Date.now())); // in date order, as the database lists them
+  assert.equal(await lists('#refresh', /^122 messages, 122 unread\.$/), 1);
+  db.read.add('recent');
+  assert.equal(await lists('#refresh', /^122 messages, 121 unread\.$/), 1);
+
+  assert.equal(await lists('#unread-only', /^121 messages, 121 unread\.$/), 3);
+  assert.equal(await lists('#unread-only', /^122 messages, 121 unread\.$/), 1);
+  assert.equal(await lists('#unread-only', /^121 messages, 121 unread\.$/), 1);
+  // One marked read here leaves "Unread only" at the next check, and is read without it.
+  assert.equal(await text(page, '#messages li .text'), 'm120');
+  await page.press('#messages li:nth-child(1) .mark');
+  await page.until(`document.querySelector('#messages li:nth-child(1) .mark').textContent === 'Read'`);
+  assert.equal(await lists('#refresh', /^120 messages, 120 unread\.$/), 1);
+  assert.equal(await lists('#test', /^Test message delivered: it is in your messages below\.$/), 1);
+  assert.equal(await lists('#unread-only', /^123 messages, 121 unread\.$/), 1);
+  assert.deepEqual(page.errors, []);
+});

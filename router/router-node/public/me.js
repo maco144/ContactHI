@@ -22,8 +22,11 @@
   const SHOWN_CHARS = 2000; // of one message, until "Show all"
   const SHOWN_INTENT = 128; // characters of an intent, as long as routers take, until "Show all"
   const PAGE = 20; // messages shown per "Older messages"
-  // The router lists the oldest first, so a check reads every page and keeps the
-  // newest. At most this many pages (of 50 messages or 1 MB), and this much kept.
+  // The router lists the oldest first, so the first check reads every page and
+  // keeps the newest; later checks ask only for what came after (`readInbox`).
+  // At most this many pages (of 50 messages or 1 MB) per check, and this much kept.
+  // Above some 5,000 messages, newest-first has to come from the database: a
+  // list_inbox that pages backwards, instead of reading the whole inbox here.
   const MAX_PAGES = 100; // the router takes 200 requests a minute from one address
   const KEEP = 1000;
   const KEEP_CHARS = 20e6;
@@ -34,9 +37,11 @@
   let sent = null; // the record this page last sent, whose answer may have been lost
   let reads = 0; // inbox reads started; only the latest one is shown
   let loading = false;
-  let messages = [];
+  let messages = []; // as shown, newest first
   let shown = 0;
-  let total = 0; // messages read, also those not kept
+  let older = 0; // messages read but not kept
+  // What was read, per "Unread only" setting: { found, chars, dropped, from, at }.
+  const inbox = {};
 
   // Storage can be missing or refused; the page still works for this visit.
   const store = {
@@ -82,7 +87,8 @@
         : 'The router could not be reached. Check your connection and try again.');
     }
     const answer = await res.json().catch(() => ({}));
-    return { ok: res.ok, status: res.status, body: answer && typeof answer === 'object' ? answer : {} };
+    // `at`: the router's clock, from its Date header; NaN without one.
+    return { ok: res.ok, status: res.status, at: Date.parse(res.headers.get('date')), body: answer && typeof answer === 'object' ? answer : {} };
   }
 
   /** Runs `work` once at a time per button. The button keeps focus; an error is shown beside it. */
@@ -136,28 +142,50 @@
 
   on($('make-key'), async () => keep((await Chi.newKey()).seed));
   const ADDRESS = /did:chi:[0-9a-f]{64}/g;
+  const HEX64 = /(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])/g;
 
-  /** The private key in what was pasted: the key alone, or a whole backup file. */
+  /** The public halves (an address without "did:chi:") of the keys this browser holds. */
+  async function heldPublics() {
+    const held = [me && me.did];
+    const seed = store.get(SEED);
+    if (seed) held.push(await Chi.loadKey(seed).then((k) => k.did, () => null));
+    return held.filter(Boolean).map((did) => did.slice(8));
+  }
+
+  /**
+   * The key in what was pasted: the private key alone, or a whole backup file.
+   * `checked` when the pasted text also held the address the key belongs to.
+   */
   async function pastedKey(pasted) {
     const textIn = pasted.toLowerCase();
-    const addresses = textIn.match(ADDRESS) || [];
-    const keys = [...new Set(textIn.replace(ADDRESS, ' ').match(/(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])/g) || [])];
-    if (!keys.length && addresses.length && !/[0-9a-f]{16}/.test(textIn.replace(ADDRESS, ' '))) {
+    const addresses = (textIn.match(ADDRESS) || []).map((a) => a.slice(8));
+    // An address without "did:chi:" is public too: of this file or of a key held here.
+    const publics = new Set([...addresses, ...await heldPublics()]);
+    const rest = textIn.replace(ADDRESS, ' ');
+    const left = rest.replace(HEX64, (h) => (publics.has(h) ? ' ' : h));
+    const keys = [...new Set(left.match(HEX64) || [])];
+    const onlyPublic = (addresses.length || left !== rest) && !/[0-9a-f]{16}/.test(left);
+    if (!keys.length && onlyPublic) {
       throw new Error('That is your address, which is public: it cannot open your inbox. Paste your private key, or the whole backup file.');
     }
     if (keys.length > 1) throw new Error('This holds more than one key. Paste one private key, or one backup file.');
     // A mistyped key is an error here, before anything is kept.
-    const key = await Chi.loadKey(keys.length ? keys[0] : textIn.trim());
-    if (addresses.length && !addresses.includes(key.did)) {
+    const key = await Chi.loadKey(keys.length ? keys[0] : left.trim());
+    if (addresses.length && !addresses.includes(key.did.slice(8))) {
       throw new Error('This private key does not belong to the address next to it. Check that this is the right backup file.');
     }
-    return key.seed;
+    return { seed: key.seed, did: key.did, checked: addresses.length > 0 };
   }
 
   on($('use-key'), async () => {
-    const seed = await pastedKey($('seed-in').value);
+    const key = await pastedKey($('seed-in').value);
+    // Nothing showed whose key this is: any 64 characters make a key, with an empty inbox of its own.
+    if (!key.checked && !confirm(`This private key opens the inbox of ${key.did}. ` +
+        'If that is not your address, this is not your key, and its inbox is a new, empty one. Use this key?')) {
+      return say($('use-key'), `Not used. That key belongs to ${key.did}; paste your private key, or the whole backup file.`, false);
+    }
     $('seed-in').value = '';
-    await keep(seed);
+    await keep(key.seed);
   });
 
   $('show-key').ontoggle = () => { $('seed').textContent = $('show-key').open ? me.seed : ''; };
@@ -338,6 +366,7 @@
     on(mark, async () => {
       const r = await post('/v1/inbox/read', await Chi.request(me, 'inbox.read', ROUTER, { message_id: m.message_id }));
       if (!r.ok) throw new Error(`Not marked read. ${plain(r)}`);
+      keptRead(m.message_id);
       m.read = true;
       markRead();
     });
@@ -373,28 +402,47 @@
     $('messages').append(li);
   }
 
+  /** Marks a message read in what was kept, with "Unread only" and without. */
+  function keptRead(id) {
+    for (const kept of Object.values(inbox)) { const m = kept.found.get(id); if (m) m.read = true; }
+  }
+
   const size = (m) => String(m.payload_json).length + String(m.intent).length;
+  // A message can be dated up to 5 minutes before the router took it (and routers'
+  // clocks differ), so a later check reads again from this long before the last one.
+  const OVERLAP_MS = 10 * 60 * 1000;
 
   /**
-   * Every page of the inbox, keeping the newest KEEP messages. A deleted cursor
-   * message starts the reading over. False when a later read replaced this one.
+   * The inbox, keeping the newest KEEP messages. The first read takes every page;
+   * a later one keeps the messages from before the last read's start (less
+   * OVERLAP_MS) and reads again only from there, so their read state stays as
+   * this page knew it. A cursor message that is gone starts the reading over.
+   * False when a later read replaced this one.
    */
   async function readInbox(unread_only) {
     const mine = ++reads;
-    let found = new Map();
-    let chars = 0;
-    let seen = new Set();
-    let after = '';
+    const before = inbox[unread_only];
+    let found = new Map(before ? before.found : []); // oldest first, as the router lists them
+    let chars = before ? before.chars : 0;
+    let dropped = before ? before.dropped : 0;
+    let after = before ? before.from : '';
+    let at = NaN;
+    if (after) {
+      // What follows the point read from is read again.
+      let past = false;
+      for (const [id, m] of found) if (past) { found.delete(id); chars -= size(m); } else past = id === after;
+    }
     let complete = false;
     for (let page = 0; page < MAX_PAGES; page++) {
       if (mine !== reads) return false; // a newer read replaced this one: stop asking
       const r = await post('/v1/inbox/list', await Chi.request(me, 'inbox.list', ROUTER, { unread_only, ...(after && { after }) }));
-      if (r.status === 404 && after) { after = ''; found = new Map(); seen = new Set(); chars = 0; continue; } // it expired between pages: read again
+      if (r.status === 404 && after) { after = ''; found = new Map(); chars = 0; dropped = 0; continue; } // it is gone: read again
       if (!r.ok) throw new Error(`Could not read your messages. ${plain(r)}`);
+      if (Number.isNaN(at)) at = r.at;
       const list = Array.isArray(r.body.messages) ? r.body.messages : [];
       for (const m of list) {
         if (!m || typeof m.message_id !== 'string') continue;
-        seen.add(m.message_id);
+        if (m.read) keptRead(m.message_id);
         if (found.has(m.message_id)) chars -= size(found.get(m.message_id));
         found.set(m.message_id, m);
         chars += size(m);
@@ -404,19 +452,26 @@
         if (found.size <= KEEP && chars <= KEEP_CHARS) break;
         found.delete(id);
         chars -= size(m);
+        dropped++;
       }
       if (!r.body.has_more || !list.length) { complete = true; break; }
       after = list[list.length - 1].message_id;
     }
     if (mine !== reads) return false;
-    // Newest first.
-    messages = [...found.values()].sort((a, b) => (Number(b.created_at) || 0) - (Number(a.created_at) || 0));
-    total = seen.size;
+    // The next read starts after the newest message dated well before this one began.
+    let from = '';
+    for (const [id, m] of found) if (Number(m.created_at) < at - OVERLAP_MS) from = id;
+    if (!complete) from = after; // more next time, from where this one stopped
+    inbox[unread_only] = { found, chars, dropped, from };
+    // Newest first; one marked read here since stays out of "Unread only".
+    messages = [...found.values()].filter((m) => !(unread_only && m.read))
+      .sort((a, b) => (Number(b.created_at) || 0) - (Number(a.created_at) || 0));
+    older = dropped;
     shown = 0;
     $('messages').replaceChildren();
     showMore();
     if (!complete) {
-      throw new Error(`Your inbox has more messages than can be read in one go; the newest may be missing. Mark some read and use "Unread only".`);
+      throw new Error('Your inbox has more messages than can be read in one go; the newest may be missing. Check again to read on.');
     }
     return true;
   }
@@ -436,7 +491,6 @@
     } while (unread_only !== $('unread-only').checked);
     const unread = messages.filter((m) => !m.read).length;
     const count = `${messages.length} message${messages.length > 1 ? 's' : ''}, ${unread} unread.`;
-    const older = total - messages.length;
     say(button, older ? `The newest ${count} ${older} older ${older > 1 ? 'ones are' : 'one is'} not shown: mark some read and use "Unread only".`
       : messages.length ? count : unread_only ? 'No unread messages.' : 'No messages yet.', true);
   }
