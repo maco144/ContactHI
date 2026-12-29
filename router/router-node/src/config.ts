@@ -11,6 +11,9 @@ export const config = {
   // This router's SpacetimeDB identity token. Its identity must be listed in the
   // module's `authorized_routers` table. A secret: never log it or serve it.
   spacetimedb_token: process.env.SPACETIMEDB_TOKEN || '',
+  // Hex Ed25519 private key (32 bytes) this router signs delivery receipts with.
+  // Unset: no receipts. A secret: never log it or serve it.
+  receipt_key: process.env.ROUTER_RECEIPT_KEY || '',
   nullcone_url: process.env.NULLCONE_URL || 'https://nullcone.example.com',
   // Delivery channel configs
   fcm_key: process.env.FCM_KEY || '',
