@@ -14,6 +14,8 @@ export const config = {
   // `on`: refuse a sender whose plan's monthly allowance of delivered messages
   // is used up (services/allowance.ts). Anything else: no limit, as before.
   sender_allowances: process.env.SENDER_ALLOWANCES === 'on',
+  // `on`: serve the page at /me (routes/me.ts). Anything else: /me is 404.
+  me_page: process.env.ME_PAGE === 'on',
   // Hex Ed25519 private key (32 bytes) this router signs delivery receipts with.
   // Unset: no receipts. A secret: never log it or serve it.
   receipt_key: process.env.ROUTER_RECEIPT_KEY || '',

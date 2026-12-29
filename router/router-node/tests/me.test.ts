@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createServer, Server } from 'node:http';
+import { createServer, request, Server } from 'node:http';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import vm from 'node:vm';
@@ -63,6 +63,38 @@ test('the page names this router, runs only its own script, and does not serve i
   assert.match(await page.text(), /<meta name="chi-router" content="https:\/\/router\.example\/&quot;&lt;x&gt;"\/>/);
   for (const asset of ['chi.js', 'me.js', 'me.css']) assert.equal((await fetch(`${url}/me/${asset}`)).status, 200, asset);
   assert.equal((await fetch(`${url}/me/me.html`)).status, 404);
+  assert.equal(page.headers.get('x-robots-tag'), 'noindex');
+});
+
+test('www. of this router redirects to the address the page signs for', async () => {
+  const location = await new Promise<[number, string]>((resolve, reject) => {
+    request(`${url}/me/me.js?v=1`, { headers: { host: 'WWW.router.example:443' } }, (res) => {
+      res.resume();
+      resolve([res.statusCode!, res.headers.location!]);
+    }).on('error', reject).end();
+  });
+  assert.deepEqual(location, [301, 'https://router.example/me/me.js?v=1']);
+});
+
+test('a recipient reads back its own rules with a signed request, and nobody else can', async () => {
+  const me = await Chi.newKey();
+  const ask = async (key: any, fields = {}) =>
+    post('/v1/preferences/get', await Chi.request(key, 'preferences.get', ROUTER, fields));
+  assert.deepEqual((await ask(me)).body, { record: null });
+
+  const record = await Chi.preferences(me, 'allow', []);
+  assert.equal((await post('/v1/preferences', record)).status, 200);
+  assert.deepEqual((await ask(me)).body, { record: JSON.parse(JSON.stringify(record)) });
+
+  const other = await Chi.newKey();
+  const theirs = await post('/v1/preferences/get', { ...(await Chi.request(other, 'preferences.get', ROUTER, {})), recipient_did: me.did });
+  assert.equal(theirs.status, 400);
+  assert.equal(theirs.body.error, 'SIGNATURE_INVALID');
+  const wrongAction = await post('/v1/preferences/get', await Chi.request(me, 'inbox.list', ROUTER, {}));
+  assert.equal(wrongAction.body.error, 'INVALID_ACTION');
+  // A stored record the recipient did not sign is not handed out as theirs.
+  db.records.set(me.did, [JSON.stringify({ ...record, default_policy: 'block' }), Date.now() + 1]);
+  assert.deepEqual((await ask(me)).body, { record: null });
 });
 
 test('a key from the page is the same identity in the SDK, and its JSON is the router\'s', async () => {

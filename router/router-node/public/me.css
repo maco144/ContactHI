@@ -10,8 +10,10 @@ section{border-top:1px solid var(--line);padding:1.4rem 0}
 code,pre{display:block;overflow-wrap:anywhere;white-space:pre-wrap;background:transparent;border:1px solid var(--line);padding:.5rem;margin:.4rem 0 .8rem;font:inherit}
 button{font:inherit;color:var(--bg);background:var(--accent);border:0;padding:.5rem .9rem;margin:.2rem .4rem .2rem 0;cursor:pointer}
 button.quiet{color:var(--link);background:transparent;border:1px solid var(--line)}
-button:disabled{opacity:.5;cursor:wait}
+button[aria-disabled=true]{cursor:wait;outline:1px dashed var(--dim);outline-offset:-4px}
+button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid var(--link);outline-offset:2px}
 input,select{font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--line);padding:.35rem;max-width:100%}
+label[for=seed-in]{display:block;margin-top:.4rem}
 #seed-in{width:100%;margin:.4rem 0}
 .count{width:7em}
 details{margin:.6rem 0}
@@ -21,7 +23,9 @@ summary{cursor:pointer;color:var(--link)}
 .row{display:block;margin:.8rem 0}
 ol{list-style:none;padding:0}
 li{border:1px solid var(--line);padding:.6rem;margin:.6rem 0}
-li.read{opacity:.6}
+li.read{border-style:dashed}
+.box{border:1px solid var(--accent);padding:.6rem;margin:.6rem 0}
+.box.done{border-color:var(--line)}
+.bad,.status.bad{color:var(--bad)}
+.status.ok{color:var(--ok)}
 .meta,.from{color:var(--dim);font-size:.85rem;overflow-wrap:anywhere}
-#status.ok{color:var(--ok)}
-#status.bad{color:var(--bad)}

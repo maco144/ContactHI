@@ -8,6 +8,7 @@ import { config } from '../config';
  * reads their agent inbox, with only a browser. The key stays in the browser;
  * the page uses the same signed routes as any client. Served here, so it calls
  * this router without CORS and signs for exactly this router's URL.
+ * Off by default: index.ts mounts it only with ME_PAGE=on.
  */
 export const meRouter = Router();
 
@@ -19,14 +20,20 @@ const escapeAttr = (s: string) =>
 const page = readFileSync(path.join(PUBLIC, 'me.html'), 'utf8')
   .replace('{{ROUTER}}', escapeAttr(config.endpoint_url));
 
+const main = new URL(config.endpoint_url);
+
 // Only this router's own script, style and API: sender text cannot run.
-meRouter.use((_req, res, next) => {
+meRouter.use((req, res, next) => {
+  // www.<this router> shows the same page at the address it signs for.
+  const host = (req.headers.host ?? '').toLowerCase().replace(/:\d+$/, '');
+  if (host === `www.${main.hostname}`) return res.redirect(301, main.origin + req.originalUrl);
   res.set({
     'Content-Security-Policy':
       "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; " +
       "base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
     'Referrer-Policy': 'no-referrer',
     'X-Content-Type-Options': 'nosniff',
+    'X-Robots-Tag': 'noindex',
   });
   next();
 });

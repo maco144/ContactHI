@@ -5,7 +5,7 @@
  */
 (function (root) {
   'use strict';
-  const subtle = root.crypto.subtle;
+  const subtle = root.crypto && root.crypto.subtle;
   // PKCS#8 wrapping of a raw 32-byte Ed25519 seed (RFC 8410).
   const PKCS8_PREFIX = '302e020100300506032b657004220420';
 
@@ -21,6 +21,19 @@
       return `{${members.join(',')}}`;
     }
     return JSON.stringify(value);
+  }
+
+  /** Null when this browser can make Ed25519 keys, else why not, in a sentence. */
+  async function unsupported() {
+    if (!subtle) {
+      return 'This browser does not offer WebCrypto here, so this page cannot make or use a key. Open it over https in a current browser.';
+    }
+    try {
+      await subtle.generateKey({ name: 'Ed25519' }, false, ['sign']);
+      return null;
+    } catch {
+      return 'This browser cannot make Ed25519 keys, so this page cannot work in it. Current Chrome, Edge, Firefox and Safari can.';
+    }
   }
 
   /** A key from its 64-hex seed: { seed, did, key }. */
@@ -62,5 +75,5 @@
     }, key);
   }
 
-  root.Chi = { canonicalize, loadKey, newKey, sign, preferences, request, envelope };
+  root.Chi = { unsupported, canonicalize, loadKey, newKey, sign, preferences, request, envelope };
 })(globalThis);

@@ -7,8 +7,7 @@
   'use strict';
   const ROUTER = document.querySelector('meta[name="chi-router"]').content;
   const SEED = 'chi.me.seed';
-  // Rules last saved here, per key: the router has no way to read them back.
-  const rulesKey = (did) => `chi.me.rules.${did}`;
+  const backedUpKey = (did) => `chi.me.backed-up.${did}`;
   const SENDER_TYPES = {
     any: 'anyone', CA: 'conversational agents', LM: 'language models', GN: 'generative models',
     AA: 'autonomous agents', RB: 'robots', DR: 'drones', VH: 'vehicles', US: 'people',
@@ -19,68 +18,150 @@
     authorize: 'approvals (authorize)', escalate: 'escalations (escalate)', result: 'results (result)',
   };
   const DAY = 86400;
+  const TIMEOUT_MS = 15000;
+  const SHOWN_CHARS = 2000; // of one message, until "Show all"
+  const PAGE = 20; // messages shown per "Older messages"
+  const MAX_PAGES = 40; // inbox pages read per check
 
   const $ = (id) => document.getElementById(id);
   let me = null;
-  let after = '';
+  let current; // the record this page showed: undefined unknown, null none
+  let messages = [];
+  let shown = 0;
 
-  // Storage can be missing or blocked; the page still works for this visit.
+  // Storage can be missing or refused; the page still works for this visit.
   const store = {
     get: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
-    set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* this visit only */ } },
+    set: (k, v) => { try { localStorage.setItem(k, v); return localStorage.getItem(k) === v; } catch { return false; } },
     drop: (k) => { try { localStorage.removeItem(k); } catch { /* nothing kept */ } },
   };
 
-  function say(text, ok) {
-    $('status').textContent = text;
-    $('status').className = ok ? 'ok' : 'bad';
+  /** Shows `text` in the status line nearest to `near`, the button that was used. */
+  function say(near, text, ok) {
+    const line = near.closest('.has-status').querySelector(':scope > .status');
+    line.textContent = text;
+    line.className = `status ${ok ? 'ok' : 'bad'}`;
+    line.scrollIntoView({ block: 'nearest' });
+  }
+
+  /** Plain words for a refusal from the router. */
+  function plain(r) {
+    const code = r.body.reason || r.body.error;
+    switch (code) {
+      case 'RECIPIENT_NOT_FOUND': return 'Save your rules first: until then, every message to you is refused.';
+      case 'RATE_LIMIT_EXCEEDED': return 'The daily limit in your rules is reached for this sender.';
+      case 'REQUEST_EXPIRED': return 'The clock of this device is more than 5 minutes off. Correct it and try again.';
+      case 'PREFERENCES_OUTDATED': return 'Newer rules are already saved, or the clock of this device is off. Reload the page.';
+      case 'SPACETIMEDB_UNAVAILABLE': case 'REGISTRY_UNAVAILABLE':
+        return 'The router cannot reach its storage right now. Try again in a minute.';
+      case 'RATE_LIMITED': return 'Too many requests from here. Wait a minute and try again.';
+      default: return r.body.message || `The router answered with an error (HTTP ${r.status}).`;
+    }
   }
 
   async function post(path, body) {
-    const res = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    let res;
+    try {
+      res = await fetch(path, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+    } catch (err) {
+      if (err && err.name === 'TimeoutError') throw new Error('The router did not answer within 15 seconds. Try again.');
+      throw new Error(navigator.onLine === false
+        ? 'This device is offline. Connect and try again.'
+        : 'The router could not be reached. Check your connection and try again.');
+    }
     const answer = await res.json().catch(() => ({}));
-    return { ok: res.ok, status: res.status, body: answer };
+    return { ok: res.ok, status: res.status, body: answer && typeof answer === 'object' ? answer : {} };
   }
 
-  /** Runs `work` with `button` disabled; a thrown error is shown, not lost. */
+  /** Runs `work` once at a time per button. The button keeps focus; an error is shown beside it. */
   async function busy(button, work) {
-    button.disabled = true;
-    try { await work(); } catch (err) { say(err.message || String(err), false); } finally { button.disabled = false; }
+    if (button.getAttribute('aria-disabled') === 'true') return;
+    button.setAttribute('aria-disabled', 'true');
+    try { await work(); } catch (err) { say(button, err.message || String(err), false); } finally {
+      button.removeAttribute('aria-disabled');
+    }
   }
-
-  const refused = (r) => `${r.body.error || `HTTP ${r.status}`}: ${r.body.message || r.body.reason || 'refused'}`;
+  const on = (el, work) => { el.onclick = () => busy(el, work); };
 
   // --- 1. The key ---------------------------------------------------------
 
   async function useKey(seed) {
     me = await Chi.loadKey(seed);
-    store.set(SEED, seed);
     $('did').textContent = me.did;
-    $('seed').textContent = seed;
     $('no-key').hidden = true;
-    for (const id of ['has-key', 'rules', 'inbox']) $(id).hidden = false;
-    showRules();
+    $('has-key').hidden = false;
+    $('backed-up').checked = store.get(backedUpKey(me.did)) === 'yes';
+    showBackup();
   }
 
-  $('make-key').onclick = (e) => busy(e.target, async () => {
-    await useKey((await Chi.newKey()).seed);
-    say('Key made. Save your private key (under "Show my private key"), then set your rules.', true);
-  });
-  $('use-key').onclick = (e) => busy(e.target, async () => {
-    await useKey($('seed-in').value.trim().toLowerCase());
+  function showBackup() {
+    const done = $('backed-up').checked;
+    $('backup').classList.toggle('done', done);
+    for (const id of ['rules', 'inbox']) $(id).hidden = !done;
+    if (done && current === undefined) loadRules().catch((err) => say($('save-rules'), err.message, false));
+  }
+
+  /** Keeps `seed` unless this browser already holds a key: one tab never replaces another's. */
+  async function keep(seed) {
+    const held = store.get(SEED);
+    if (held && held !== seed) {
+      await useKey(held);
+      $('copy-key').focus();
+      say($('copy-key'), 'This browser already holds a key, made in another tab. This is that key; forget it first to use another.', false);
+      return;
+    }
+    await useKey(seed);
+    $('copy-key').focus();
+    if (!store.set(SEED, seed)) {
+      say($('copy-key'), 'This browser refused to keep your key: it is gone when this tab closes. Back it up now.', false);
+    } else {
+      say($('copy-key'), 'Key kept in this browser. Back it up below, then set your rules.', true);
+    }
+  }
+
+  on($('make-key'), async () => keep((await Chi.newKey()).seed));
+  on($('use-key'), async () => {
+    const seed = $('seed-in').value.trim().toLowerCase();
+    await Chi.loadKey(seed); // a mistyped key is an error here, before anything is kept
     $('seed-in').value = '';
-    say('Key loaded.', true);
+    await keep(seed);
   });
+
+  $('show-key').ontoggle = () => { $('seed').textContent = $('show-key').open ? me.seed : ''; };
+  on($('copy-key'), async () => {
+    try { await navigator.clipboard.writeText(me.seed); } catch {
+      throw new Error('This browser refused to copy. Use "Download" or "Show my private key".');
+    }
+    say($('copy-key'), 'Private key copied. Paste it somewhere safe, such as a password manager.', true);
+  });
+  on($('download-key'), async () => {
+    const url = URL.createObjectURL(new Blob([`CHI private key for ${me.did}\n${me.seed}\n`], { type: 'text/plain' }));
+    const a = Object.assign(document.createElement('a'), { href: url, download: 'chi-private-key.txt' });
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    say($('download-key'), 'Private key downloaded as chi-private-key.txt. Keep that file somewhere safe.', true);
+  });
+  $('backed-up').onchange = () => {
+    if ($('backed-up').checked) store.set(backedUpKey(me.did), 'yes');
+    else store.drop(backedUpKey(me.did));
+    showBackup();
+  };
   $('forget').onclick = () => {
     if (!confirm('Forget the key in this browser? Without a copy of it, this address and its messages are lost.')) return;
-    store.drop(SEED);
-    store.drop(rulesKey(me.did));
+    if (store.get(SEED) === me.seed) store.drop(SEED);
+    store.drop(backedUpKey(me.did));
     location.reload();
   };
+  // Another tab made or forgot a key: show what this browser now holds.
+  addEventListener('storage', (e) => { if (e.key === SEED && e.newValue !== (me && me.seed)) location.reload(); });
 
   // --- 2. The rules -------------------------------------------------------
 
   function fill(select, options, value) {
+    if (!(value in options)) options = { ...options, [value]: value };
     for (const [v, label] of Object.entries(options)) select.append(new Option(label, v, false, v === value));
   }
 
@@ -89,14 +170,19 @@
     fill(row.querySelector('.sender-type'), SENDER_TYPES, rule.sender_type);
     fill(row.querySelector('.intent'), INTENTS, rule.intent);
     if (rule.rate_limit) row.querySelector('.count').value = rule.rate_limit.count;
-    row.querySelector('.remove').onclick = () => row.remove();
+    row.querySelector('.remove').onclick = () => { row.remove(); $('add-rule').focus(); };
     $('rule-list').append(row);
+    return row;
   }
 
   function readRules() {
-    return [...document.querySelectorAll('#rule-list .rule')].map((row) => {
-      const count = row.querySelector('.count').value.trim();
-      if (count && !/^[1-9][0-9]{0,8}$/.test(count)) throw new Error('"At most" must be a whole number from 1, or empty.');
+    return [...document.querySelectorAll('#rule-list .rule')].map((row, i) => {
+      const input = row.querySelector('.count');
+      const count = input.value.trim();
+      if (input.validity.badInput || (count && !/^[1-9][0-9]{0,8}$/.test(count))) {
+        input.focus();
+        throw new Error(`Rule ${i + 1}: "At most" must be a whole number from 1, or empty for no limit.`);
+      }
       return {
         sender_type: row.querySelector('.sender-type').value,
         intent: row.querySelector('.intent').value,
@@ -106,85 +192,195 @@
     });
   }
 
-  function savedRules() {
-    try { return JSON.parse(store.get(rulesKey(me.did))); } catch { return null; }
+  /** Settings in a record that this page cannot show, and would drop on saving. */
+  function hidden(record) {
+    return !!(record.blocklist || record.webhook_url || record.rules.some((r) =>
+      r.time_window || r.blocklist || (r.rate_limit && r.rate_limit.period_seconds !== DAY) ||
+      r.allowed_channels.join() !== 'agent-inbox'));
   }
 
-  function showRules() {
-    const saved = savedRules();
-    $('default-policy').value = saved?.default_policy === 'allow' ? 'allow' : 'block';
+  /** The record stored on the router, read with a signed request. */
+  async function storedRecord() {
+    const r = await post('/v1/preferences/get', await Chi.request(me, 'preferences.get', ROUTER, {}));
+    if (!r.ok) throw new Error(`Could not read your saved rules. ${plain(r)}`);
+    return r.body.record;
+  }
+
+  function showRules(record) {
+    current = record;
     $('rule-list').replaceChildren();
-    (saved?.rules?.length ? saved.rules : [{ sender_type: 'any', intent: 'inform', rate_limit: { count: 10 } }]).forEach(addRule);
+    $('default-policy').value = record && record.default_policy === 'allow' ? 'allow' : 'block';
+    if (!record) {
+      $('rules-state').textContent = 'No rules saved yet: everyone is refused. Add a rule and save it.';
+      return;
+    }
+    record.rules.forEach(addRule);
+    $('rules-state').textContent = `Saved ${new Date(record.created_at).toLocaleString()}.` + (hidden(record)
+      ? ' Some of these rules have settings this page cannot show (channels, hours or blocked senders); saving here removes them.'
+      : '');
   }
 
-  $('add-rule').onclick = () => addRule({ sender_type: 'any', intent: 'inform' });
-  $('save-rules').onclick = (e) => busy(e.target, async () => {
+  async function loadRules() {
+    current = null;
+    $('rules-state').textContent = 'Reading your saved rules…';
+    try { showRules(await storedRecord()); } catch (err) {
+      current = undefined;
+      $('rules-state').textContent = err.message;
+    }
+  }
+
+  $('add-rule').onclick = () => addRule({ sender_type: 'any', intent: 'inform' }).querySelector('select').focus();
+  on($('save-rules'), async () => {
+    const button = $('save-rules');
     const policy = $('default-policy').value;
     const rules = readRules();
-    if (!savedRules() && !confirm('Rules for this key were not saved in this browser. ' +
-        'Saving replaces any this key already has, also ones set elsewhere. Save?')) return;
-    const r = await post('/v1/preferences', await Chi.preferences(me, policy, rules));
-    if (!r.ok) return say(`Not saved. ${refused(r)}`, false);
-    store.set(rulesKey(me.did), JSON.stringify({ default_policy: policy, rules }));
-    say('Rules saved. Only messages they allow reach you.', true);
+    const stored = await storedRecord();
+    const seen = current === undefined ? undefined : current && current.created_at;
+    if ((stored && stored.created_at) !== seen) {
+      if (!confirm('Your rules were changed elsewhere (in another tab or on another device) since this page showed them. ' +
+          'Replace them with the rules on this page?')) {
+        showRules(stored);
+        return say(button, 'Not saved. These are your saved rules now.', false);
+      }
+    } else if (stored && hidden(stored) && !confirm('Your saved rules have settings this page cannot show. Saving removes them. Save?')) {
+      return say(button, 'Not saved.', false);
+    }
+    const record = await Chi.preferences(me, policy, rules);
+    const r = await post('/v1/preferences', record);
+    if (!r.ok) return say(button, `Not saved. ${plain(r)}`, false);
+    showRules(record);
+    say(button, rules.length ? 'Rules saved. Only messages they allow reach you.' : 'Saved: no rules.', true);
   });
 
   // --- 3. The inbox -------------------------------------------------------
 
+  /** The payload as text, on one line when it is JSON. */
   function text(m) {
     let payload;
     try { payload = JSON.parse(m.payload_json); } catch { payload = m.payload_json; }
-    return typeof payload === 'string' ? payload : JSON.stringify(payload, null, 2);
+    return typeof payload === 'string' ? payload : JSON.stringify(payload);
   }
 
-  function show(m) {
-    const li = $('message').content.firstElementChild.cloneNode(true);
-    li.querySelector('.intent').textContent = m.intent;
-    li.querySelector('.when').textContent = new Date(m.created_at).toLocaleString();
-    li.querySelector('.from').textContent = `from ${m.sender_did} (${SENDER_TYPES[m.sender_type] || m.sender_type})`;
-    li.querySelector('.text').textContent = text(m);
+  function markButton(li, m) {
     const mark = li.querySelector('.mark');
-    const markRead = () => { li.classList.add('read'); mark.remove(); };
-    if (m.read) markRead();
-    mark.onclick = () => busy(mark, async () => {
+    const markRead = () => {
+      li.classList.add('read');
+      li.querySelector('.state').textContent = 'read';
+      mark.textContent = 'Read';
+      mark.setAttribute('aria-disabled', 'true');
+      mark.onclick = null;
+    };
+    if (m.read) return markRead();
+    on(mark, async () => {
       const r = await post('/v1/inbox/read', await Chi.request(me, 'inbox.read', ROUTER, { message_id: m.message_id }));
-      if (!r.ok) return say(`Not marked. ${refused(r)}`, false);
+      if (!r.ok) throw new Error(`Not marked read. ${plain(r)}`);
+      m.read = true;
       markRead();
     });
+  }
+
+  /** One message; one that cannot be shown says so and stops nothing else. */
+  function show(m) {
+    const li = $('message').content.firstElementChild.cloneNode(true);
+    try {
+      li.querySelector('.state').textContent = m.read ? 'read' : 'new';
+      li.querySelector('.intent').textContent = String(m.intent);
+      li.querySelector('.when').textContent = new Date(m.created_at).toLocaleString();
+      const type = SENDER_TYPES[m.sender_type];
+      li.querySelector('.from').textContent =
+        `from ${m.sender_did}, which says it is ${type ? `${type} (${m.sender_type})` : String(m.sender_type)}`;
+      const full = text(m);
+      const pre = li.querySelector('.text');
+      pre.textContent = full.length > SHOWN_CHARS ? `${full.slice(0, SHOWN_CHARS)}…` : full;
+      if (full.length > SHOWN_CHARS) {
+        const all = li.querySelector('.all');
+        all.hidden = false;
+        all.textContent = `Show all (${full.length} characters)`;
+        all.onclick = () => { pre.textContent = full; all.remove(); pre.focus(); };
+        pre.tabIndex = -1;
+      }
+    } catch {
+      li.querySelector('.text').textContent = 'This message could not be shown.';
+    }
+    try { markButton(li, m); } catch { li.querySelector('.mark').remove(); }
     $('messages').append(li);
   }
 
-  async function load(fresh) {
-    if (fresh) { after = ''; $('messages').replaceChildren(); }
-    const r = await post('/v1/inbox/list', await Chi.request(me, 'inbox.list', ROUTER, after ? { after } : {}));
-    if (!r.ok) return say(`Could not read the inbox. ${refused(r)}`, false);
-    r.body.messages.forEach(show);
-    if (r.body.messages.length) after = r.body.messages[r.body.messages.length - 1].message_id;
-    $('more').hidden = !r.body.has_more;
-    if (fresh) say(r.body.messages.length ? '' : 'No messages yet.', true);
+  /** Every page of the inbox. A deleted cursor message starts the reading over. */
+  async function readInbox() {
+    const unread_only = $('unread-only').checked;
+    const found = new Map();
+    let after = '';
+    for (let page = 0; page < MAX_PAGES; page++) {
+      const r = await post('/v1/inbox/list', await Chi.request(me, 'inbox.list', ROUTER, { unread_only, ...(after && { after }) }));
+      if (r.status === 404 && after) { after = ''; found.clear(); continue; } // it expired between pages: read again
+      if (!r.ok) throw new Error(`Could not read your messages. ${plain(r)}`);
+      const list = Array.isArray(r.body.messages) ? r.body.messages : [];
+      for (const m of list) if (m && typeof m.message_id === 'string') found.set(m.message_id, m);
+      if (!r.body.has_more || !list.length) break;
+      after = list[list.length - 1].message_id;
+    }
+    // Newest first.
+    messages = [...found.values()].sort((a, b) => (Number(b.created_at) || 0) - (Number(a.created_at) || 0));
+    shown = 0;
+    $('messages').replaceChildren();
+    showMore();
   }
 
-  $('refresh').onclick = (e) => busy(e.target, () => load(true));
-  $('more').onclick = (e) => busy(e.target, () => load(false));
-  $('test').onclick = (e) => busy(e.target, async () => {
+  function showMore() {
+    messages.slice(shown, shown + PAGE).forEach(show);
+    shown = Math.min(messages.length, shown + PAGE);
+    $('more').hidden = shown >= messages.length;
+  }
+
+  async function check(button) {
+    await readInbox();
+    const unread = messages.filter((m) => !m.read).length;
+    say(button, messages.length ? `${messages.length} message${messages.length > 1 ? 's' : ''}, ${unread} unread.`
+      : $('unread-only').checked ? 'No unread messages.' : 'No messages yet.', true);
+  }
+
+  on($('refresh'), () => check($('refresh')));
+  $('unread-only').onchange = () => busy($('refresh'), () => check($('unread-only')));
+  $('more').onclick = () => {
+    const next = $('messages').children.length;
+    showMore();
+    const first = $('messages').children[next];
+    if (first) (first.querySelector('button:not([hidden])') || $('refresh')).focus();
+  };
+  on($('test'), async () => {
+    const button = $('test');
     // From a throwaway agent key, so it goes through your rules like any other.
     const sender = await Chi.newKey();
-    const r = await post('/v1/send', await Chi.envelope(sender, 'AA', me.did, 'inform.test',
-      'This is a test message. Your rules let it through.'));
-    if (r.status === 403) return say(`Your rules refused the test message. ${refused(r)}`, false);
-    if (!r.ok) return say(`The test message was not sent. ${refused(r)}`, false);
-    // Oldest first: load up to the end, where the new message is.
-    await load(true);
-    for (let page = 0; page < 20 && !$('more').hidden; page++) await load(false);
-    say('Test message delivered.', true);
+    const envelope = await Chi.envelope(sender, 'AA', me.did, 'inform.test', 'This is a test message. Your rules let it through.');
+    const r = await post('/v1/send', envelope);
+    if (r.body.reason === 'RECIPIENT_NOT_FOUND') return say(button, plain(r), false);
+    if (r.status === 403) return say(button, `Your rules refused the test message (${r.body.reason}).`, false);
+    if (!r.ok) return say(button, `The test message was not sent. ${plain(r)}`, false);
+    if (r.body.status !== 'delivered') {
+      return say(button, 'The router accepted the test message but could not deliver it to your inbox yet. Check again later.', false);
+    }
+    try { await readInbox(); } catch (err) {
+      return say(button, `The test message was delivered, but your messages could not be read. ${err.message}`, false);
+    }
+    say(button, messages.some((m) => m.message_id === envelope.message_id)
+      ? 'Test message delivered: it is in your messages below.'
+      : 'Test message delivered. It is not in this list: "Unread only" or many messages may hide it.', true);
   });
 
   // --- Start --------------------------------------------------------------
 
-  if (new URL(ROUTER, location.href).origin !== location.origin) {
-    say(`This router calls itself ${ROUTER}, not ${location.origin}, so it will refuse to show your inbox here.`, false);
-  }
-
-  const seed = store.get(SEED);
-  if (seed) useKey(seed).catch((err) => say(`Could not load your saved key: ${err.message}. This browser may be too old for Ed25519 keys.`, false));
+  (async () => {
+    const why = await Chi.unsupported();
+    if (why) {
+      $('unsupported').textContent = why;
+      $('unsupported').hidden = false;
+      return;
+    }
+    $('key').hidden = false;
+    const seed = store.get(SEED);
+    if (seed) {
+      await useKey(seed).catch((err) => say($('make-key'), `Could not load your saved key: ${err.message}`, false));
+    }
+  })();
 })();
