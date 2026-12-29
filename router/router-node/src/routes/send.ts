@@ -6,6 +6,7 @@ import { secondsUntilWindowEnds, submitMessage, SubmitResult, updateAck } from '
 import { deliver, Channel } from '../services/delivery';
 import { checkPermission } from '../services/preferences';
 import { checkAllowance, secondsUntilMonthEnds } from '../services/allowance';
+import { issueReceipt } from '../services/receipt';
 
 export const sendRouter = Router();
 
@@ -185,10 +186,13 @@ sendRouter.post('/', validateEnvelope, verifySender, async (req: Request, res: R
   // Step 11: Return result
   // ------------------------------------------------------------------
   if (deliveryResult.success) {
+    // Over the envelope as the sender signed it, so the sender can check the hash.
+    const receipt = issueReceipt(envelope, permission, deliveryResult.channel);
     return res.status(202).json({
       message_id,
       status: 'delivered',
       channel: deliveryResult.channel,
+      ...(receipt && { receipt }),
     });
   } else {
     // Message was accepted and recorded but delivery failed.

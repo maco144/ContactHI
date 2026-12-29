@@ -41,6 +41,9 @@ export {
   isExpired,
 } from './envelope'
 
+// Delivery receipts
+export { verifyReceipt } from './receipt'
+
 // DID utilities
 export {
   createDID,
@@ -83,6 +86,7 @@ export type {
   // Results
   PermissionResult,
   DeliveryAck,
+  DeliveryReceipt,
   // Config
   ChiClientConfig,
 } from './types'

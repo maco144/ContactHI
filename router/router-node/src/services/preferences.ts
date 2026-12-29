@@ -161,6 +161,10 @@ export type PermissionResult =
       allowed_channels: string[];
       rate_limit?: RateLimitPolicy;
       webhook_url?: string;
+      /** The record that decided, for a delivery receipt. */
+      record: PreferenceRecord;
+      /** The rule that allowed it; none for DEFAULT_ALLOW. */
+      rule?: PreferenceRule;
     };
 
 const refuse = (reason: string): PermissionResult => ({ granted: false, reason });
@@ -195,13 +199,19 @@ function applyRules(
   const rule = findRule(record.rules, sender_type, intentClass);
   if (!rule) {
     if (record.default_policy !== 'allow') return refuse('NO_MATCHING_RULE_DEFAULT_BLOCK');
-    return { granted: true, reason: 'DEFAULT_ALLOW', recipient_did, allowed_channels: ['agent-inbox'] };
+    return {
+      granted: true, reason: 'DEFAULT_ALLOW', recipient_did, allowed_channels: ['agent-inbox'],
+      record,
+    };
   }
   if (rule.blocklist?.includes(sender_did)) return refuse('SENDER_RULE_BLOCKED');
   if (rule.time_window && !isWithin(rule.time_window, new Date())) return refuse('OUTSIDE_TIME_WINDOW');
 
   const { allowed_channels, rate_limit } = rule;
-  return { granted: true, reason: 'RULE_MATCH', recipient_did, allowed_channels, rate_limit, webhook_url };
+  return {
+    granted: true, reason: 'RULE_MATCH', recipient_did, allowed_channels, rate_limit, webhook_url,
+    record, rule,
+  };
 }
 
 const LOOKUP_FRESH_MS = 5 * 60_000;

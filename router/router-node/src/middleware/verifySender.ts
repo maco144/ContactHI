@@ -35,7 +35,7 @@ export function isSenderDid(did: unknown): did is string {
  * Built as a string because copying into an object loses a `__proto__` key and
  * moves numeric keys to the front.
  */
-function canonicalize(value: unknown): string {
+export function canonicalize(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonicalize).join(',')}]`;
   if (value !== null && typeof value === 'object') {
     const obj = value as Record<string, unknown>;

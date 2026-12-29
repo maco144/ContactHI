@@ -57,7 +57,7 @@ import { InvalidEnvelopeError, SignatureError } from './errors'
  * Built as a string because copying into an object loses a `__proto__` key and
  * moves numeric keys to the front.
  */
-function canonicalize(value: unknown): string {
+export function canonicalize(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonicalize).join(',')}]`
   if (value !== null && typeof value === 'object') {
     const obj = value as Record<string, unknown>
@@ -76,7 +76,12 @@ function canonicalize(value: unknown): string {
 function canonicalJSON(message: object): string {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const { signature: _sig, ...withoutSig } = message as { signature?: unknown }
-  return canonicalize(JSON.parse(JSON.stringify(withoutSig)))
+  return canonicalJSONOf(withoutSig)
+}
+
+/** Canonical JSON of `value` as it is sent: after a round trip through JSON. */
+export function canonicalJSONOf(value: unknown): string {
+  return canonicalize(JSON.parse(JSON.stringify(value)))
 }
 
 // ---------------------------------------------------------------------------
@@ -237,34 +242,25 @@ export async function verifyEnvelope(
   envelope: ChiEnvelope,
   public_key?: string
 ): Promise<boolean> {
-  if (!envelope.signature) {
-    return false
-  }
-
-  let sigBytes: Uint8Array
-  let pubKeyBytes: Uint8Array
-  let messageBytes: Uint8Array
-
-  try {
-    sigBytes = hexToBytes(envelope.signature)
-  } catch {
-    return false
-  }
-
-  if (sigBytes.length !== 64) {
-    return false
-  }
-
   const key = public_key ?? SENDER_DID_PATTERN.exec(envelope.sender_did)?.[1]
-  if (!key) return false
-  try {
-    pubKeyBytes = hexToBytes(key)
-  } catch {
-    return false
-  }
+  return key ? verifySignature(envelope, key) : false
+}
+
+/** True when `message.signature` is valid by the key in `did` (`did:chi:<key>`), over every other field. */
+export async function verifyObject(message: object, did: string): Promise<boolean> {
+  const key = SENDER_DID_PATTERN.exec(did)?.[1]
+  return key ? verifySignature(message, key) : false
+}
+
+async function verifySignature(message: object, public_key: string): Promise<boolean> {
+  const { signature } = message as { signature?: unknown }
+  if (typeof signature !== 'string' || !signature) return false
 
   try {
-    messageBytes = new TextEncoder().encode(canonicalJSON(envelope))
+    const sigBytes = hexToBytes(signature)
+    if (sigBytes.length !== 64) return false
+    const pubKeyBytes = hexToBytes(public_key)
+    const messageBytes = new TextEncoder().encode(canonicalJSON(message))
     return await ed.verifyAsync(sigBytes, messageBytes, pubKeyBytes, { zip215: false })
   } catch {
     return false

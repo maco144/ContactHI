@@ -261,6 +261,32 @@ export interface RouterSendResponse {
   message_id: string
   status: MessageStatus
   channel?: Channel
+  receipt?: DeliveryReceipt
+}
+
+/**
+ * What a router signs after it delivered a message (protocol-spec.md §7.8).
+ * Check it with `verifyReceipt`.
+ */
+export interface DeliveryReceipt {
+  action: 'receipt.delivery'
+  /** The router that signed it: `did:chi:<Ed25519 public key>` */
+  router_did: string
+  message_id: string
+  /** The recipient, in canonical form `did:chi:<public key>` */
+  recipient_did: string
+  /** Hex SHA-256 of the signed envelope, canonical JSON */
+  envelope_hash: string
+  /** Hex SHA-256 of `{record, salt}` in canonical JSON: the recipient's signed record and `preferences_salt` */
+  preferences_hash: string
+  /** 32 random bytes, hex, new for every receipt */
+  preferences_salt: string
+  /** `RULE_MATCH`: a rule allowed it, which the receipt does not show. `DEFAULT_ALLOW`: no rule matched and the default is allow */
+  decision: 'RULE_MATCH' | 'DEFAULT_ALLOW'
+  channel: Channel
+  /** When the router issued it, Unix ms */
+  issued_at: number
+  signature: string
 }
 
 /** GET /v1/status/:message_id — response body (protocol-spec.md §7.3) */

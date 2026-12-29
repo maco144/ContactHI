@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { config } from '../config';
 import { consentEnforcement } from '../services/preferences';
+import { receiptDid, retiredReceiptDids } from '../services/receipt';
 
 export const healthRouter = Router();
 
@@ -34,6 +35,10 @@ healthRouter.get('/', (_req: Request, res: Response) => {
       // Enforced by this router, not on-chain. Peers and senders need to know
       // whether the lookup it depends on works.
       consent_enforcement: consentEnforcement(),
+      // The DID that signs delivery receipts; null when this router issues none.
+      receipt_did: receiptDid(),
+      // Receipt DIDs this router used before; startup has checked them.
+      receipt_retired_dids: retiredReceiptDids(),
     },
     nullcone: {
       url: config.nullcone_url,
