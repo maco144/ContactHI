@@ -11,7 +11,7 @@ import { allowanceRouter } from './routes/allowance';
 import { installRateLimit } from './middleware/rateLimit';
 import { installJsonBody } from './middleware/jsonBody';
 import { registerNode, startHeartbeat, startExpirySweep } from './services/spacetime';
-import { checkReceiptKey as receiptKeyDid } from './services/receipt';
+import { checkReceiptKey as receiptKeyDid, retiredReceiptDids } from './services/receipt';
 
 const app = express();
 
@@ -103,7 +103,7 @@ function assertSpacetimeToken(): void {
   process.exit(1);
 }
 
-/** A bad key stops the router; no key means no receipts. */
+/** A bad key stops the router; no key means no receipts; a bad retired DID is skipped. */
 function checkReceiptKey(): void {
   let did: string | null;
   try {
@@ -113,6 +113,13 @@ function checkReceiptKey(): void {
     process.exit(1);
   }
   console.log(did ? `[startup] Signing delivery receipts as ${did}` : '[startup] ROUTER_RECEIPT_KEY is not set: no delivery receipts');
+  const { skipped } = retiredReceiptDids();
+  if (skipped.length) {
+    console.warn(
+      `[startup] ROUTER_RECEIPT_RETIRED_DIDS: entry ${skipped.join(', ')} is not did:chi:<64 lowercase hex>; ` +
+        'left out of /v1/health'
+    );
+  }
 }
 
 async function main() {

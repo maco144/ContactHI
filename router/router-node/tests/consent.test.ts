@@ -38,6 +38,9 @@ const ALLOW_AA: Preferences = {
   rules: [{ sender_type: 'AA', intent: 'inform', allowed_channels: ['agent-inbox'] }],
 };
 
+/** What each started router has printed so far, by its URL. */
+const logs = new Map<string, () => string>();
+
 async function startRouter(env: Record<string, string> = {}): Promise<string> {
   const port = await freePort();
   const router = spawn(process.execPath, ['-r', 'ts-node/register', 'src/index.ts'], {
@@ -275,6 +278,21 @@ test('ready: 200 only while the database answers this router', async () => {
   const down = await startRouter({ SPACETIMEDB_URL: `http://127.0.0.1:${await freePort()}` });
   assert.equal((await fetch(`${down}/v1/health`)).status, 200);
   assert.deepEqual(await ready(down), [503, 'unavailable']);
+});
+
+test('a retired receipt DID that is not a key is skipped by position, never printed', async () => {
+  const RECEIPT_KEY = 'd'.repeat(64); // test key, used nowhere else
+  const typo = 'did:chi:NOT-A-KEY-1307';
+  const r = await startRouter({
+    ROUTER_RECEIPT_KEY: RECEIPT_KEY,
+    ROUTER_RECEIPT_RETIRED_DIDS: `${typo},${reader}, ${KEY}`,
+  });
+  const registry = ((await (await fetch(`${r}/v1/health`)).json()) as any).registry;
+  assert.equal(registry.receipt_did, await didFromPrivateKey(RECEIPT_KEY));
+  assert.deepEqual(registry.receipt_retired_dids, [reader]);
+  const log = logs.get(r)!();
+  assert.match(log, /ROUTER_RECEIPT_RETIRED_DIDS: entry 1, 3 /);
+  assert.ok(!log.includes('NOT-A-KEY') && !log.includes(KEY), log);
 });
 
 test('a rate-limit count that fails: 503, nothing stored', async () => {

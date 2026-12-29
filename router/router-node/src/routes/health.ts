@@ -38,7 +38,7 @@ healthRouter.get('/', (_req: Request, res: Response) => {
       // The DID that signs delivery receipts; null when this router issues none.
       receipt_did: receiptDid(),
       // Receipt DIDs this router used before; startup has checked them.
-      receipt_retired_dids: retiredReceiptDids(),
+      receipt_retired_dids: retiredReceiptDids().dids,
     },
     nullcone: {
       url: config.nullcone_url,

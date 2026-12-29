@@ -61,19 +61,20 @@ function receiptSigner() {
 /**
  * The DIDs of keys this router signed receipts with before (ROUTER_RECEIPT_RETIRED_DIDS,
  * comma-separated public DIDs), so receipts from before a key change can still be
- * checked. Throws when one is not a `did:chi:` key.
+ * checked. The list is only informative, so an entry that is not a `did:chi:` key is
+ * left out rather than stopping the router; `skipped` holds its position (from 1),
+ * never its value, which could be a secret pasted into the wrong setting.
  */
-export function retiredReceiptDids(): string[] {
-  const dids = config.receipt_retired_dids.split(',').map((d) => d.trim()).filter(Boolean);
-  for (const did of dids) {
-    if (!isSenderDid(did)) throw new Error(`ROUTER_RECEIPT_RETIRED_DIDS: ${JSON.stringify(did)} is not did:chi:<64 lowercase hex>`);
-  }
-  return dids;
+export function retiredReceiptDids(): { dids: string[]; skipped: number[] } {
+  const entries = config.receipt_retired_dids.split(',').map((d) => d.trim()).filter(Boolean);
+  const dids: string[] = [];
+  const skipped: number[] = [];
+  entries.forEach((did, i) => (isSenderDid(did) ? dids.push(did) : skipped.push(i + 1)));
+  return { dids, skipped };
 }
 
-/** This router's receipt DID, or null when it issues none. Throws when a key or retired DID is malformed. */
+/** This router's receipt DID, or null when it issues none. Throws when the key is malformed. */
 export function checkReceiptKey(): string | null {
-  retiredReceiptDids();
   return receiptSigner()?.did ?? null;
 }
 
