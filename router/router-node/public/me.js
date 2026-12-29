@@ -40,8 +40,9 @@
   let messages = []; // as shown, newest first
   let shown = 0;
   let older = 0; // messages read but not kept
-  // What was read, per "Unread only" setting: { found, chars, dropped, from, at }.
+  // What was read, per "Unread only" setting: { found, chars, dropped, from }.
   const inbox = {};
+  const markedHere = new Set(); // ids marked read on this page, also during a check
 
   // Storage can be missing or refused; the page still works for this visit.
   const store = {
@@ -180,7 +181,9 @@
   on($('use-key'), async () => {
     const key = await pastedKey($('seed-in').value);
     // Nothing showed whose key this is: any 64 characters make a key, with an empty inbox of its own.
-    if (!key.checked && !confirm(`This private key opens the inbox of ${key.did}. ` +
+    const held = store.get(SEED);
+    // A key held here already is kept instead (`keep`), so there is nothing to ask.
+    if (!key.checked && !(held && held !== key.seed) && !confirm(`This private key opens the inbox of ${key.did}. ` +
         'If that is not your address, this is not your key, and its inbox is a new, empty one. Use this key?')) {
       return say($('use-key'), `Not used. That key belongs to ${key.did}; paste your private key, or the whole backup file.`, false);
     }
@@ -404,6 +407,7 @@
 
   /** Marks a message read in what was kept, with "Unread only" and without. */
   function keptRead(id) {
+    markedHere.add(id);
     for (const kept of Object.values(inbox)) { const m = kept.found.get(id); if (m) m.read = true; }
   }
 
@@ -421,7 +425,8 @@
    */
   async function readInbox(unread_only) {
     const mine = ++reads;
-    const before = inbox[unread_only];
+    // Without a point to read from, everything is read again.
+    const before = inbox[unread_only] && inbox[unread_only].from ? inbox[unread_only] : null;
     let found = new Map(before ? before.found : []); // oldest first, as the router lists them
     let chars = before ? before.chars : 0;
     let dropped = before ? before.dropped : 0;
@@ -458,6 +463,7 @@
       after = list[list.length - 1].message_id;
     }
     if (mine !== reads) return false;
+    for (const m of found.values()) if (markedHere.has(m.message_id)) m.read = true;
     // The next read starts after the newest message dated well before this one began.
     let from = '';
     for (const [id, m] of found) if (Number(m.created_at) < at - OVERLAP_MS) from = id;

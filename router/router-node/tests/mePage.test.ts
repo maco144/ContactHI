@@ -602,3 +602,17 @@ test('a later check, "Unread only" and a test message ask only for what is new',
   assert.equal(await lists('#unread-only', /^123 messages, 121 unread\.$/), 1);
   assert.deepEqual(page.errors, []);
 });
+
+test('messages that all came in the last minutes are read again whole, so one read elsewhere leaves "Unread only"', async () => {
+  const did = await makeKey(page);
+  const from = 'did:chi:' + 'ab'.repeat(32);
+  db.inbox = ['a', 'b'].map((id) => [id, did, from, 'AA', 'inform.x', 'text/plain', JSON.stringify(id), Date.now()]);
+  await page.eval(`document.getElementById('unread-only').click()`);
+  assert.equal(await answer(page, '#unread-only'), '2 messages, 2 unread.');
+  db.read.add('a');
+  await clearStatus(page);
+  await page.press('#refresh');
+  assert.equal(await answer(page, '#refresh'), '1 message, 1 unread.');
+  assert.equal(await text(page, '#messages li .text'), 'b');
+  assert.deepEqual(page.errors, []);
+});
