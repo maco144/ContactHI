@@ -1,0 +1,31 @@
+:root{--bg:#0a0a0a;--fg:#e0e0e0;--dim:#8a8a8a;--line:#262626;--accent:#ffb000;--link:#00d4ff;--ok:#00ff41;--bad:#ff6b6b}
+@media (prefers-color-scheme: light){:root{--bg:#fafafa;--fg:#161616;--dim:#5c5c5c;--line:#d8d8d8;--accent:#8a5a00;--link:#005f8a;--ok:#11702a;--bad:#b00020}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+main{max-width:640px;margin:0 auto;padding:2rem 16px 4rem}
+h1{color:var(--accent);font-size:1.4rem;margin:0 0 .4rem}
+h2{font-size:1rem;margin:0 0 .8rem}
+.sub,.note{color:var(--dim)}
+section{border-top:1px solid var(--line);padding:1.4rem 0}
+code,pre{display:block;overflow-wrap:anywhere;white-space:pre-wrap;background:transparent;border:1px solid var(--line);padding:.5rem;margin:.4rem 0 .8rem;font:inherit}
+button{font:inherit;color:var(--bg);background:var(--accent);border:0;padding:.5rem .9rem;margin:.2rem .4rem .2rem 0;cursor:pointer}
+button.quiet{color:var(--link);background:transparent;border:1px solid var(--line)}
+button[aria-disabled=true]{cursor:wait;outline:1px dashed var(--dim);outline-offset:-4px}
+button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid var(--link);outline-offset:2px}
+input,select{font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--line);padding:.35rem;max-width:100%}
+label[for=seed-in]{display:block;margin-top:.4rem}
+#seed-in{width:100%;margin:.4rem 0}
+.count{width:7em}
+details{margin:.6rem 0}
+summary{cursor:pointer;color:var(--link)}
+.warn{color:var(--bad)}
+.rule{display:flex;flex-wrap:wrap;gap:.4rem 1rem;align-items:center;border:1px solid var(--line);padding:.6rem;margin-bottom:.6rem}
+.row{display:block;margin:.8rem 0}
+ol{list-style:none;padding:0}
+li{border:1px solid var(--line);padding:.6rem;margin:.6rem 0}
+li.read{border-style:dashed}
+.box{border:1px solid var(--accent);padding:.6rem;margin:.6rem 0}
+.box.done{border-color:var(--line)}
+.bad,.status.bad{color:var(--bad)}
+.status.ok{color:var(--ok)}
+.meta,.from{color:var(--dim);font-size:.85rem;overflow-wrap:anywhere}

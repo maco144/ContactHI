@@ -1,8 +1,9 @@
 import { Router, Request, Response } from 'express';
 import { MAX_CLOCK_SKEW_MS } from '../middleware/validate';
 import { isSignedBy } from '../middleware/verifySender';
-import { PreferenceRecord, recordProblem } from '../services/preferences';
-import { putPreferenceRecord } from '../services/spacetime';
+import { unavailable, verifySignedRequest } from '../middleware/signedRequest';
+import { PreferenceRecord, recordProblem, verifyRecord } from '../services/preferences';
+import { getPreferenceRecord, putPreferenceRecord } from '../services/spacetime';
 
 export const preferencesRouter = Router();
 
@@ -44,3 +45,24 @@ preferencesRouter.post('/', async (req: Request, res: Response) => {
   }
   return res.status(200).json({ recipient_did, created_at });
 });
+
+/**
+ * POST /v1/preferences/get
+ *
+ * A recipient reads back its own stored record, signed like an inbox request
+ * (spec §7.3). `record` is null when there is none, or when the stored one is
+ * not validly signed by this recipient: the router would not apply it either.
+ */
+preferencesRouter.post(
+  '/get',
+  verifySignedRequest('preferences.get', 'recipient_did'),
+  async (req: Request, res: Response) => {
+    const { recipient_did } = req.body;
+    try {
+      const json = await getPreferenceRecord(recipient_did);
+      return res.status(200).json({ record: json === null ? null : verifyRecord(json, recipient_did) });
+    } catch (err) {
+      return unavailable(res, err, 'preferences');
+    }
+  }
+);

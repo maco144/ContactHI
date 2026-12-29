@@ -115,7 +115,7 @@ export function recordProblem(body: unknown): string | null {
 }
 
 /** The stored text as a record, or null unless this recipient signed it. */
-function verifyRecord(json: string, recipient_did: string): PreferenceRecord | null {
+export function verifyRecord(json: string, recipient_did: string): PreferenceRecord | null {
   let record: PreferenceRecord;
   try {
     record = JSON.parse(json);

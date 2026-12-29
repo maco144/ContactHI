@@ -202,6 +202,8 @@ Router tries channels in the order declared in the recipient's preference rules.
 | `POST` | `/v1/allowance` | A sender reads its own plan allowance (signed; only with `SENDER_ALLOWANCES=on`) |
 | `GET` | `/v1/health` | Node health + capabilities |
 | `GET` | `/v1/ready` | 200 only if this router can use SpacetimeDB now, else 503 |
+| `POST` | `/v1/preferences/get` | A recipient reads back its own stored record (signed) |
+| `GET` | `/me` | Page for recipients: makes a key in the browser, signs rules, reads the inbox (`routes/me.ts`, `public/`; only with `ME_PAGE=on`, else 404; `noindex`) |
 | `GET` | `/` | Root info page |
 
 `/v1/check-permission` takes `{sender_did, sender_type, recipient_did, intent}` and
@@ -254,6 +256,7 @@ gets 409 for a repeat too, not 429: the router looks the id up before refusing.
 | `SPACETIMEDB_DB` | `contacthi` | |
 | `SPACETIMEDB_TOKEN` | — | **Required** — this router's identity token; the identity must be in `authorized_routers` |
 | `SENDER_ALLOWANCES` | off | `on`: refuse senders past their plan's monthly allowance |
+| `ME_PAGE` | off | `on`: serve the recipient page at `/me`; `www.` of `NODE_ENDPOINT_URL` redirects there |
 | `ROUTER_RECEIPT_KEY` | — | Hex Ed25519 private key that signs delivery receipts; unset means no receipts, malformed stops startup |
 | `ROUTER_RECEIPT_RETIRED_DIDS` | — | Comma-separated public `did:chi:` DIDs of earlier receipt keys, shown in `/v1/health`; never a leaked one. A refused entry is skipped and logged by position only |
 | `NULLCONE_URL` | `https://nullcone.example.com` | Fails open if unavailable |
@@ -362,7 +365,7 @@ The form on chi.contact posts to `/api/contact`, which the web server passes to 
 - `scripts/test-spacetime.sh` runs the module and the router against a throwaway local
   engine: caller checks on every reducer and procedure, table access, send → status → inbox. Run it when you
   change either side; a new reducer or procedure must be added to its `CALLS` or `PROCEDURES` list or it fails
-- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 86 tests; `tsconfig.test.json` type-checks `src/` and `tests/` first):
+- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 101 tests; `tsconfig.test.json` type-checks `src/` and `tests/` first):
   `consent.test.ts` runs a real router process against a fake SpacetimeDB (`fakeSpacetime.ts`);
   `preferences.test.ts` checks registration and the meaning of every rule;
   `send.test.ts` checks sender signatures on `/v1/send` with envelopes from the SDK;
@@ -371,5 +374,8 @@ The form on chi.contact posts to `/api/contact`, which the web server passes to 
   `nullcone.test.ts` checks how long and how many threat-feed answers are remembered;
   `inbox.test.ts` checks who may read an inbox, also through the SDK;
   `webhook.test.ts` checks which webhook addresses are refused (TLS fixture in `tests/fixtures/`);
-  `receipt.test.ts` checks delivery receipts with the SDK's `verifyReceipt`
+  `receipt.test.ts` checks delivery receipts with the SDK's `verifyReceipt`;
+  `me.test.ts` runs the `/me` page's own `public/chi.js`: key, rule, message, read;
+  `mePage.test.ts` runs `/me` in headless Chromium at 390 px (`tests/browser.ts`, DevTools protocol, no package;
+  `CHROME` or a Playwright cache in `~/.cache/ms-playwright`, else it fails)
 - All SDK tests mock the router's HTTP answers

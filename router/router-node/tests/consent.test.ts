@@ -463,3 +463,14 @@ test('allowances on: only the sender, in a signed request made for this router, 
     assert.deepEqual([answer.status, answer.body.error, 'plan' in answer.body], [400, error, false], error);
   }
 });
+
+test('the /me page is off by default: it and its files are 404; ME_PAGE=on serves it, not to search engines', async () => {
+  for (const file of ['/me', '/me/me.js', '/me/chi.js', '/me/me.css']) {
+    assert.equal((await fetch(url + file)).status, 404, file);
+  }
+  const on = await startRouter({ ME_PAGE: 'on' });
+  const page = await fetch(`${on}/me`);
+  assert.equal(page.status, 200);
+  assert.equal(page.headers.get('x-robots-tag'), 'noindex');
+  assert.equal((await fetch(`${on}/me/me.js`)).headers.get('x-robots-tag'), 'noindex');
+});

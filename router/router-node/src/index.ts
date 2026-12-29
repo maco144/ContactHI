@@ -8,6 +8,7 @@ import { checkPermissionRouter } from './routes/checkPermission';
 import { inboxRouter } from './routes/inbox';
 import { preferencesRouter } from './routes/preferences';
 import { allowanceRouter } from './routes/allowance';
+import { meRouter } from './routes/me';
 import { installRateLimit } from './middleware/rateLimit';
 import { installJsonBody } from './middleware/jsonBody';
 import { registerNode, startHeartbeat, startExpirySweep } from './services/spacetime';
@@ -30,6 +31,8 @@ app.use('/v1/status', statusRouter);
 app.use('/v1/check-permission', checkPermissionRouter);
 app.use('/v1/inbox', inboxRouter);
 app.use('/v1/preferences', preferencesRouter);
+// Off (the default), /me and its files are 404.
+if (config.me_page) app.use('/me', meRouter);
 // Off (the default), there is no such route and nothing is read.
 if (config.sender_allowances) app.use('/v1/allowance', allowanceRouter);
 
