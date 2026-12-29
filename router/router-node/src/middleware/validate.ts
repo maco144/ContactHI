@@ -32,6 +32,8 @@ export const VALID_INTENT_CLASSES = new Set([
   'inform', 'collect', 'authorize', 'escalate', 'result',
 ]);
 const VALID_INTENTS = /^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/; // e.g. "inform.shipping_update"
+/** Recipients see the intent with every message; a class and an action fit easily. */
+export const MAX_INTENT_LENGTH = 128;
 const MAX_TTL_SECONDS = 7 * 24 * 60 * 60; // 7 days
 /** For recipient_did; a sender_did has one fixed length. Real DIDs stay below 100. */
 export const MAX_DID_LENGTH = 256;
@@ -132,11 +134,12 @@ export function validateEnvelope(
   }
 
   // intent format
-  if (!VALID_INTENTS.test(body.intent!)) {
+  if (body.intent!.length > MAX_INTENT_LENGTH || !VALID_INTENTS.test(body.intent!)) {
     res.status(400).json({
       error: 'INVALID_INTENT',
       message:
-        'intent must match pattern "namespace.action" (e.g. "inform.shipping_update").',
+        `intent must match pattern "namespace.action" (e.g. "inform.shipping_update"), ` +
+        `with at most ${MAX_INTENT_LENGTH} characters.`,
     });
     return;
   }

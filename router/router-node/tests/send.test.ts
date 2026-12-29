@@ -234,6 +234,18 @@ test('a control character or line break in a logged field: 400 on send, nothing 
   assert.equal((await post('/v1/send', plain)).status, 202);
 });
 
+test('an intent over 128 characters: 400 on send, the longest one is delivered', async () => {
+  // Recipients see it with every message; a long one would fill their screen.
+  const action = (length: number): `inform.${string}` => `inform.${'a'.repeat(length - 'inform.'.length)}`;
+  await refused(await signEnvelope({ ...(await signed()), intent: action(129) }, KEY), 'INVALID_INTENT');
+  await refused(await signEnvelope({ ...(await signed()), intent: action(900_000) }, KEY), 'INVALID_INTENT');
+  assert.equal((await post('/v1/send', await signEnvelope({ ...(await signed()), intent: action(128) }, KEY))).status, 202);
+  // check-permission does not approve what /v1/send refuses.
+  const ask = await post('/v1/check-permission', { ...(await signed()), intent: action(129) });
+  assert.deepEqual([ask.status, ask.body.error], [400, 'INVALID_INTENT']);
+  assert.equal((await post('/v1/check-permission', { ...(await signed()), intent: action(128) })).status, 200);
+});
+
 test('recipient_did over 256 characters: 400 on send and check-permission', async () => {
   const to = async (length: number) => {
     const recipient_did = 'did:chi:'.padEnd(length, 'a');

@@ -232,7 +232,7 @@ succeeded within 5 minutes, else `unverified`.
   characters (`hasControlChars()`): the router logs them as they are, so one could forge a log line.
   `message_id` and `reply_to` (`null` = none) have at most 128 characters, as `/v1/status` takes
 - `sender_type` ∈ Entity Identity codes `{CA, LM, GN, AA, RB, DR, VH, US, CP, HS}` (spec §4.3)
-- `intent` format: `^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$`, and the namespace MUST be an intent class (`inform|collect|authorize|escalate|result`) — an intent that cannot match a rule is rejected rather than silently dropped
+- `intent` format: `^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$`, at most 128 characters, and the namespace MUST be an intent class (`inform|collect|authorize|escalate|result`) — an intent that cannot match a rule is rejected rather than silently dropped
 - `ttl_seconds`: 1–604800 (7 days)
 - `priority`: 0–255
 - A body that is not JSON is 400 `INVALID_JSON`; over 1 MB is 413 `ENVELOPE_TOO_LARGE` (`middleware/jsonBody.ts`, every route)
@@ -353,7 +353,7 @@ The form on chi.contact posts to `/api/contact`, which the web server passes to 
 
 ## Testing Philosophy
 
-- SDK tests live in `sdk/tests/` and use Jest + ts-jest (111 tests)
+- SDK tests live in `sdk/tests/` and use Jest + ts-jest (112 tests)
 - Contract tests live in `contracts/src/tests.rs`, run with `cargo test` (31 tests)
 - ⚠️ **`cargo test` on zero tests prints `test result: ok`.** The contract had no
   tests at all until 2026-09-02 and reported success the whole time. Check the
@@ -365,7 +365,7 @@ The form on chi.contact posts to `/api/contact`, which the web server passes to 
 - `scripts/test-spacetime.sh` runs the module and the router against a throwaway local
   engine: caller checks on every reducer and procedure, table access, send → status → inbox. Run it when you
   change either side; a new reducer or procedure must be added to its `CALLS` or `PROCEDURES` list or it fails
-- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 101 tests; `tsconfig.test.json` type-checks `src/` and `tests/` first):
+- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 110 tests; `tsconfig.test.json` type-checks `src/` and `tests/` first):
   `consent.test.ts` runs a real router process against a fake SpacetimeDB (`fakeSpacetime.ts`);
   `preferences.test.ts` checks registration and the meaning of every rule;
   `send.test.ts` checks sender signatures on `/v1/send` with envelopes from the SDK;

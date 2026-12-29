@@ -433,7 +433,7 @@ Entity Identity type code. MUST be one of the codes defined in Section 4.3, seri
 The recipient's ContactHI DID (Section 4.1). MUST begin with `did:`, MUST NOT be longer than 256 characters and MUST NOT contain the characters `message_id` must not contain.
 
 #### intent
-Semantic classification, formatted `class.action` — for example `inform.shipping_update`. The `class` segment MUST be one of the intent classes (Section 6.3); the `action` segment is free-form and carries sender-specific granularity. Pattern: `^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$`.
+Semantic classification, formatted `class.action` — for example `inform.shipping_update`. The `class` segment MUST be one of the intent classes (Section 6.3); the `action` segment is free-form and carries sender-specific granularity. Pattern: `^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$`. At most 128 characters.
 
 Preference rules match on the **class** alone. This is what lets a human write one rule about `inform` while agents send `inform.shipping_update`, `inform.price_change` and `inform.outage` — granularity for the sender, tractable policy for the human.
 

@@ -7,12 +7,14 @@
 <meta name="chi-router" content="{{ROUTER}}"/>
 <title>Your CHI inbox</title>
 <link rel="stylesheet" href="/me/me.css"/>
+<noscript><link rel="stylesheet" href="/me/noscript.css"/></noscript>
 </head>
 <body>
 <main>
   <h1>Your CHI inbox</h1>
   <p class="sub">Make a key, say who may write to you, read what they send. Your key stays in this browser; this router only sees what it signs.</p>
   <noscript><p class="bad">This page needs JavaScript: it makes and uses your key in this browser. Turn JavaScript on for this site and reload.</p></noscript>
+  <p id="not-started" class="bad" role="alert">This page has not started: its script did not load or could not run. Check your connection and reload the page.</p>
   <p id="unsupported" class="bad" role="alert" hidden></p>
 
   <section id="key" class="has-status" hidden>
@@ -24,8 +26,8 @@
       <button id="forget-broken" class="quiet" hidden>Forget the key kept in this browser</button>
       <details>
         <summary>I already have a key</summary>
-        <label for="seed-in">Your private key</label>
-        <input id="seed-in" autocomplete="off" spellcheck="false" placeholder="64 characters, 0-9 and a-f"/>
+        <label for="seed-in">Your private key, or your whole backup file</label>
+        <textarea id="seed-in" rows="4" autocomplete="off" spellcheck="false" placeholder="64 characters, 0-9 and a-f"></textarea>
         <button id="use-key">Use this key</button>
       </details>
     </div>
@@ -89,7 +91,6 @@
     <div class="meta"><span class="state"></span> · <span class="intent"></span> · <span class="when"></span></div>
     <div class="from"></div>
     <pre class="text"></pre>
-    <button class="all quiet" hidden>Show all</button>
     <button class="mark quiet">Mark read</button>
     <p class="status" role="status" aria-live="polite"></p>
   </li>
