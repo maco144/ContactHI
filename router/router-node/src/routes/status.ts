@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { getAck } from '../services/spacetime';
+import { MAX_MESSAGE_ID_LENGTH } from '../middleware/validate';
 
 export const statusRouter = Router();
 
@@ -12,10 +13,10 @@ export const statusRouter = Router();
 statusRouter.get('/:message_id', async (req: Request, res: Response) => {
   const { message_id } = req.params;
 
-  if (!message_id || message_id.length > 128) {
+  if (!message_id || message_id.length > MAX_MESSAGE_ID_LENGTH) {
     return res.status(400).json({
       error: 'INVALID_MESSAGE_ID',
-      message: 'message_id must be a non-empty string up to 128 characters',
+      message: `message_id must be a non-empty string up to ${MAX_MESSAGE_ID_LENGTH} characters`,
     });
   }
 

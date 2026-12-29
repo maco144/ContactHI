@@ -1,5 +1,5 @@
 import { Router, Request, Response } from 'express';
-import { MAX_DID_LENGTH } from '../middleware/validate';
+import { hasControlChars, MAX_DID_LENGTH } from '../middleware/validate';
 import { isSenderDid } from '../middleware/verifySender';
 import { checkPermissionWithRateLimit } from '../services/rateLimit';
 import { checkAllowance } from '../services/allowance';
@@ -39,10 +39,10 @@ checkPermissionRouter.post('/', async (req: Request, res: Response) => {
       message: 'sender_did must be did:chi:<Ed25519 public key as 64 lowercase hex characters>.',
     });
   }
-  if (recipient_did.length > MAX_DID_LENGTH) {
+  if (recipient_did.length > MAX_DID_LENGTH || hasControlChars(recipient_did)) {
     return res.status(400).json({
       error: 'INVALID_DID',
-      message: `recipient_did must be at most ${MAX_DID_LENGTH} characters.`,
+      message: `recipient_did must be at most ${MAX_DID_LENGTH} characters, without control characters.`,
     });
   }
 

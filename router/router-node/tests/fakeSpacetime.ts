@@ -38,7 +38,7 @@ export class FakeSpacetime {
     if (name !== 'register_node') this.calls.push(name);
     const broken = this.broken[name];
     if (broken === 'silent') return;
-    const [status, answer] = broken ?? this.answer(name, name === 'sql' ? [] : JSON.parse(body));
+    const [status, answer] = broken ?? this.answer(name, name === 'sql' ? [body] : JSON.parse(body));
     res.statusCode = status;
     res.end(answer);
   });
@@ -89,8 +89,12 @@ export class FakeSpacetime {
       case 'write_agent_inbox':
         this.inbox.push(args);
         return [200, ''];
-      case 'sql':
-        return [200, JSON.stringify([{ schema: { elements: [{ name: { some: 'message_id' } }] }, rows: [] }])];
+      case 'sql': {
+        // Only the acks lookup by message_id has rows: every stored message has an ack.
+        const id = /^SELECT \* FROM acks WHERE message_id = '((?:[^']|'')*)'$/.exec(args[0])?.[1]?.replace(/''/g, "'");
+        const rows = id !== undefined && this.messages.has(id) ? [[id]] : [];
+        return [200, JSON.stringify([{ schema: { elements: [{ name: { some: 'message_id' } }] }, rows }])];
+      }
       default:
         return [200, ''];
     }

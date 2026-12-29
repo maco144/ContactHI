@@ -150,7 +150,7 @@ test('a recipient that holds no public key: 403 like one without a record', asyn
   for (const recipient of [
     'did:chi:cosmos1qnk2n4nlkpw9xfqntladh74er2xa62wqxn3mzr', 'did:chi:nobody', 'did:chi:',
     reader.toUpperCase().replace('DID:CHI', 'did:chi'), `${reader}#nonsense`, `${reader}#ZZ`,
-    `${reader}\n`, `${reader}00`, reader.replace('chi', 'other'), `did:cosmos:${reader.slice(8)}`,
+    `${reader}00`, reader.replace('chi', 'other'), `did:cosmos:${reader.slice(8)}`,
   ]) await assertRefused('RECIPIENT_NOT_FOUND', recipient);
 });
 
@@ -394,6 +394,12 @@ test('allowances on: delivered messages count per sender and plan, recipients ar
 
   // No plan is the free plan; at its allowance the sender is refused, nothing stored.
   db.delivered.set(sender, 1_000);
+  // A repeat is still a repeat at the limit: 409 as below it, not 429, and nothing counted.
+  const repeat = await sendVia('once');
+  assert.deepEqual([repeat.status, repeat.body.error, db.delivered.get(sender)], [409, 'DUPLICATE_MESSAGE', 1_000]);
+  db.broken.sql = [500, 'broken'];
+  assert.deepEqual([(await sendVia('once')).status, (await sendVia()).status], [503, 503], 'no repeat check, no answer');
+  db.broken = {};
   db.messages.clear();
   const check = await checkVia();
   assert.deepEqual(check.body, { allowed: false, allowed_channels: [], reason: 'ALLOWANCE_EXCEEDED' });

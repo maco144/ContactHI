@@ -99,7 +99,7 @@ export async function checkSender(did: string): Promise<ThreatCheckResult> {
 
     if (data.blocked) {
       console.warn(
-        `[nullcone] Sender ${did} is blocklisted: ${data.reason} (level=${data.threat_level})`
+        `[nullcone] Sender ${did} is blocklisted: ${JSON.stringify(data.reason ?? null)} (level=${JSON.stringify(data.threat_level ?? null)})`
       );
     }
 

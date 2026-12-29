@@ -38,6 +38,19 @@ export const MAX_DID_LENGTH = 256;
 /** How far `created_at` of anything signed may be from this router's clock, either way. */
 export const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000;
 
+/**
+ * Control characters, line separators and the invisible or text-direction
+ * characters. The router logs message_id and recipient_did as the sender wrote
+ * them; a line break in one could write a whole log line of its own, a direction
+ * override could make a line read differently, so a field with one is refused.
+ */
+const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/;
+/** As GET /v1/status takes it: a longer id could be sent but never polled. */
+export const MAX_MESSAGE_ID_LENGTH = 128;
+export function hasControlChars(value: string): boolean {
+  return CONTROL_CHARS.test(value);
+}
+
 export function validateEnvelope(
   req: Request,
   res: Response,
@@ -66,6 +79,23 @@ export function validateEnvelope(
       res.status(400).json({
         error: 'MISSING_FIELD',
         message: `Required field "${field}" is missing, empty or not a string.`,
+      });
+      return;
+    }
+  }
+
+  // Logged fields the sender chooses freely; sender_did and intent have fixed patterns
+  // (required: message_id and recipient_did are strings already). null is no reply_to.
+  for (const field of ['message_id', 'recipient_did', 'reply_to'] as const) {
+    const value = body[field];
+    if (field === 'reply_to' && (value === undefined || value === null)) continue;
+    const tooLong = field !== 'recipient_did' && typeof value === 'string' && value.length > MAX_MESSAGE_ID_LENGTH;
+    if (typeof value !== 'string' || hasControlChars(value) || tooLong) {
+      res.status(400).json({
+        error: field === 'recipient_did' ? 'INVALID_DID' : 'ENVELOPE_INVALID',
+        message: field === 'recipient_did'
+          ? 'recipient_did must not contain control characters or line breaks.'
+          : `"${field}" must be a string of at most ${MAX_MESSAGE_ID_LENGTH} characters, without control characters or line breaks.`,
       });
       return;
     }
