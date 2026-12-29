@@ -353,6 +353,14 @@ describe('validateEnvelope', () => {
     expect(validateEnvelope(bad)).toBe(false)
   })
 
+  it('refuses an intent over 128 characters, as routers do', () => {
+    const intent = `inform.${'a'.repeat(122)}` as const
+    expect(() => createEnvelope({ ...makeBaseParams(), intent })).toThrow(InvalidEnvelopeError)
+    const env = createEnvelope(makeBaseParams())
+    expect(validateEnvelope({ ...env, intent })).toBe(false)
+    expect(validateEnvelope({ ...env, intent: intent.slice(0, 128) })).toBe(true)
+  })
+
   it('returns false when priority is out of range', () => {
     const env = createEnvelope(makeBaseParams())
     const bad = { ...env, priority: 256 }

@@ -1,5 +1,5 @@
 import { Router, Request, Response } from 'express';
-import { hasControlChars, MAX_DID_LENGTH } from '../middleware/validate';
+import { hasControlChars, MAX_DID_LENGTH, MAX_INTENT_LENGTH } from '../middleware/validate';
 import { isSenderDid } from '../middleware/verifySender';
 import { checkPermissionWithRateLimit } from '../services/rateLimit';
 import { checkAllowance } from '../services/allowance';
@@ -43,6 +43,13 @@ checkPermissionRouter.post('/', async (req: Request, res: Response) => {
     return res.status(400).json({
       error: 'INVALID_DID',
       message: `recipient_did must be at most ${MAX_DID_LENGTH} characters, without control characters.`,
+    });
+  }
+
+  if (intent.length > MAX_INTENT_LENGTH) {
+    return res.status(400).json({
+      error: 'INVALID_INTENT',
+      message: `intent must be at most ${MAX_INTENT_LENGTH} characters, as /v1/send takes it.`,
     });
   }
 

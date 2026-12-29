@@ -134,7 +134,7 @@ export function validateEnvelope(
   }
 
   // intent format
-  if (!VALID_INTENTS.test(body.intent!) || body.intent!.length > MAX_INTENT_LENGTH) {
+  if (body.intent!.length > MAX_INTENT_LENGTH || !VALID_INTENTS.test(body.intent!)) {
     res.status(400).json({
       error: 'INVALID_INTENT',
       message:

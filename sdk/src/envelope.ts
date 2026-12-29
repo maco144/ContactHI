@@ -155,6 +155,9 @@ export function createEnvelope(params: {
   if (!sender_type) throw new InvalidEnvelopeError('sender_type is required', 'sender_type')
   if (!recipient_did) throw new InvalidEnvelopeError('recipient_did is required', 'recipient_did')
   if (!intent) throw new InvalidEnvelopeError('intent is required', 'intent')
+  if (intent.length > MAX_INTENT_LENGTH) {
+    throw new InvalidEnvelopeError(`intent must be at most ${MAX_INTENT_LENGTH} characters`, 'intent')
+  }
   if (content === undefined || content === null || content === '') {
     throw new InvalidEnvelopeError('content is required', 'payload')
   }
@@ -283,6 +286,8 @@ const VALID_INTENT_NAMESPACES = new Set([
 const INTENT_PATTERN = /^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/
 const MAX_TTL_SECONDS = 604_800 // 7 days
 const MAX_DID_LENGTH = 256
+/** Routers refuse a longer intent (spec §6.1). */
+const MAX_INTENT_LENGTH = 128
 
 /**
  * Type guard: validate that an unknown value is a structurally valid ChiEnvelope.
@@ -311,7 +316,7 @@ export function validateEnvelope(envelope: unknown): envelope is ChiEnvelope {
 
   // Intent: `class.action`, where the class is one a rule can match
   const intent = msg['intent']
-  if (typeof intent !== 'string' || !INTENT_PATTERN.test(intent)) return false
+  if (typeof intent !== 'string' || intent.length > MAX_INTENT_LENGTH || !INTENT_PATTERN.test(intent)) return false
   if (!VALID_INTENT_NAMESPACES.has(intent.split('.')[0])) return false
 
   // Priority — optional, 0–255

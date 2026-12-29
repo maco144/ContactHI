@@ -20,11 +20,11 @@
   const DAY = 86400;
   const TIMEOUT_MS = 15000;
   const SHOWN_CHARS = 2000; // of one message, until "Show all"
-  const SHOWN_INTENT = 80; // characters of an intent, until "Show all"
+  const SHOWN_INTENT = 128; // characters of an intent, as long as routers take, until "Show all"
   const PAGE = 20; // messages shown per "Older messages"
   // The router lists the oldest first, so a check reads every page and keeps the
   // newest. At most this many pages (of 50 messages or 1 MB), and this much kept.
-  const MAX_PAGES = 150;
+  const MAX_PAGES = 100; // the router takes 200 requests a minute from one address
   const KEEP = 1000;
   const KEEP_CHARS = 20e6;
 
@@ -142,7 +142,7 @@
     const textIn = pasted.toLowerCase();
     const addresses = textIn.match(ADDRESS) || [];
     const keys = [...new Set(textIn.replace(ADDRESS, ' ').match(/(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])/g) || [])];
-    if (!keys.length && addresses.length) {
+    if (!keys.length && addresses.length && !/[0-9a-f]{16}/.test(textIn.replace(ADDRESS, ' '))) {
       throw new Error('That is your address, which is public: it cannot open your inbox. Paste your private key, or the whole backup file.');
     }
     if (keys.length > 1) throw new Error('This holds more than one key. Paste one private key, or one backup file.');
@@ -295,7 +295,7 @@
     }
     const policy = $('default-policy').value;
     const rules = readRules();
-    let stored = await storedRecord();
+    const stored = await storedRecord();
     // The answer to this page's last save was lost, but the router kept it.
     if (stored && sent && stored.signature === sent.signature) current = stored;
     if ((stored && stored.created_at) !== (current && current.created_at)) {
@@ -387,6 +387,7 @@
     let after = '';
     let complete = false;
     for (let page = 0; page < MAX_PAGES; page++) {
+      if (mine !== reads) return false; // a newer read replaced this one: stop asking
       const r = await post('/v1/inbox/list', await Chi.request(me, 'inbox.list', ROUTER, { unread_only, ...(after && { after }) }));
       if (r.status === 404 && after) { after = ''; found = new Map(); seen = new Set(); chars = 0; continue; } // it expired between pages: read again
       if (!r.ok) throw new Error(`Could not read your messages. ${plain(r)}`);
@@ -435,7 +436,8 @@
     } while (unread_only !== $('unread-only').checked);
     const unread = messages.filter((m) => !m.read).length;
     const count = `${messages.length} message${messages.length > 1 ? 's' : ''}, ${unread} unread.`;
-    say(button, total > messages.length ? `The newest ${count} ${total - messages.length} older ones are not shown: mark some read and use "Unread only".`
+    const older = total - messages.length;
+    say(button, older ? `The newest ${count} ${older} older ${older > 1 ? 'ones are' : 'one is'} not shown: mark some read and use "Unread only".`
       : messages.length ? count : unread_only ? 'No unread messages.' : 'No messages yet.', true);
   }
 
@@ -460,9 +462,11 @@
     if (r.body.status !== 'delivered') {
       return say(button, 'The router accepted the test message but could not deliver it to your inbox yet. Check again later.', false);
     }
-    try { await readInbox($('unread-only').checked); } catch (err) {
+    let fresh;
+    try { fresh = await readInbox($('unread-only').checked); } catch (err) {
       return say(button, `The test message was delivered, but your messages could not be read. ${err.message}`, false);
     }
+    if (!fresh) return say(button, 'Test message delivered: check your messages below.', true);
     say(button, messages.some((m) => m.message_id === envelope.message_id)
       ? 'Test message delivered: it is in your messages below.'
       : 'Test message delivered. It is not in this list: "Unread only" or many messages may hide it.', true);

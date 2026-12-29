@@ -410,6 +410,9 @@ test('the backup file brings the key back, whole or by its key line; the address
     assert.match(await answer(page, '#use-key'), /^That is your address, which is public/);
     assert.equal(await page.eval(`localStorage.getItem('chi.me.seed')`), null);
   }
+  // A key line that lost a character is a mistyped key, not the address.
+  await use(backup.replace(seed, seed.slice(1)));
+  assert.equal(await answer(page, '#use-key'), 'A private key is 64 characters 0-9 and a-f.');
   const other = 'did:chi:' + 'ab'.repeat(32);
   await use(backup.replace(did, other));
   assert.match(await answer(page, '#use-key'), /does not belong to the address next to it/);
@@ -437,7 +440,7 @@ test('a long intent is cut with "Show all", at 390 and 1300 px', async () => {
     await p.press('#refresh');
     assert.match(await answer(p, '#refresh'), /^1 message, 1 unread\.$/);
     assert.ok(await p.eval<number>(`document.querySelector('#messages li').offsetHeight`) < 400);
-    assert.equal(await p.eval<number>(`document.querySelector('#messages li .intent').textContent.length`), 81);
+    assert.equal(await p.eval<number>(`document.querySelector('#messages li .intent').textContent.length`), 129);
     assert.equal(await text(p, '#messages li .meta .all'), `Show all (${intent.length} characters)`);
     await p.eval(`document.querySelector('#messages li .meta .all').click()`);
     assert.equal(await p.eval<number>(`document.querySelector('#messages li .intent').textContent.length`), intent.length);
