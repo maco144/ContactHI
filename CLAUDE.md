@@ -103,9 +103,11 @@ npm run lint           # eslint
 
 ### Delivery receipts (services/receipt.ts, sdk/src/receipt.ts)
 - A delivered `/v1/send` answer carries a `receipt` signed with `ROUTER_RECEIPT_KEY`: envelope hash,
-  hash of the signed preference record, `decision`, the matched rule, channel, `issued_at`. No
-  receipt on refusal, on failed delivery, or without the key. `/v1/health` shows `registry.receipt_did`
-- The receipt shows the matched rule only, and without its `blocklist` (it names other senders)
+  a salted hash of the signed preference record (new salt per receipt), `decision`, channel, `issued_at`.
+  No receipt on refusal, on failed delivery, or without the key. `/v1/health` shows `registry.receipt_did`
+  and the old ones from `ROUTER_RECEIPT_RETIRED_DIDS` in `registry.receipt_retired_dids`
+- The receipt shows no rule: its hours and limits would let a sender rebuild the record
+- A receipt is not proof of consent, only of what the router decided (spec §7.8)
 - `verifyReceipt` in the SDK checks it offline against a `router_did` the caller trusts
 
 ### Rule Matching Priority (services/preferences.ts)
@@ -232,6 +234,7 @@ returns 409 `DUPLICATE_MESSAGE` without delivering or touching the first ack.
 | `SPACETIMEDB_DB` | `contacthi` | |
 | `SPACETIMEDB_TOKEN` | — | **Required** — this router's identity token; the identity must be in `authorized_routers` |
 | `ROUTER_RECEIPT_KEY` | — | Hex Ed25519 private key that signs delivery receipts; unset means no receipts, malformed stops startup |
+| `ROUTER_RECEIPT_RETIRED_DIDS` | — | Comma-separated public `did:chi:` DIDs of earlier receipt keys, shown in `/v1/health`; never a leaked one |
 | `NULLCONE_URL` | `https://nullcone.example.com` | Fails open if unavailable |
 | `FCM_KEY` | — | Firebase push (optional) |
 | `TWILIO_ACCOUNT_SID/AUTH_TOKEN/FROM` | — | SMS (optional) |
@@ -338,7 +341,7 @@ The form on chi.contact posts to `/api/contact`, which the web server passes to 
 - `scripts/test-spacetime.sh` runs the module and the router against a throwaway local
   engine: caller checks on every reducer and procedure, table access, send → status → inbox. Run it when you
   change either side; a new reducer or procedure must be added to its `CALLS` or `PROCEDURES` list or it fails
-- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 80 tests):
+- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 81 tests):
   `consent.test.ts` runs a real router process against a fake SpacetimeDB (`fakeSpacetime.ts`);
   `preferences.test.ts` checks registration and the meaning of every rule;
   `send.test.ts` checks sender signatures on `/v1/send` with envelopes from the SDK;
