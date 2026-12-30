@@ -19,6 +19,8 @@ export class FakeSpacetime {
   records = new Map<string, [string, number]>();
   /** message_id → submit_message arguments */
   messages = new Map<string, any[]>();
+  /** message_id → [status, channel_used] of its ack, as submit_message and update_ack leave it */
+  acks = new Map<string, [string, string | null]>();
   /** write_agent_inbox arguments */
   inbox: any[][] = [];
   /** sender_did → plan, as the operator writes `sender_plans` */
@@ -76,9 +78,11 @@ export class FakeSpacetime {
         if (this.messages.has(args[0])) return [530, 'duplicate message_id'];
         if (args.length > 12 && this.count(args[1], args[3], args[13]) >= args[12]) return [530, 'rate limit exceeded'];
         this.messages.set(args[0], args);
+        this.acks.set(args[0], ['pending', null]);
         return [200, ''];
       case 'update_ack': {
         const message = this.messages.get(args[0]);
+        if (message) this.acks.set(args[0], [args[1], args[2].some ?? null]);
         if (args[1] === 'delivered' && message && !this.counted.has(args[0])) {
           this.counted.add(args[0]);
           this.delivered.set(message[1], (this.delivered.get(message[1]) ?? 0) + 1);
@@ -115,8 +119,10 @@ export class FakeSpacetime {
       case 'sql': {
         // Only the acks lookup by message_id has rows: every stored message has an ack.
         const id = /^SELECT \* FROM acks WHERE message_id = '((?:[^']|'')*)'$/.exec(args[0])?.[1]?.replace(/''/g, "'");
-        const rows = id !== undefined && this.messages.has(id) ? [[id]] : [];
-        return [200, JSON.stringify([{ schema: { elements: [{ name: { some: 'message_id' } }] }, rows }])];
+        const ack = id !== undefined && this.messages.has(id) ? this.acks.get(id) : undefined;
+        const rows = ack ? [[id, ack[0], ack[1] === null ? [1, []] : [0, ack[1]]]] : [];
+        const elements = ['message_id', 'status', 'channel_used'].map((name) => ({ name: { some: name } }));
+        return [200, JSON.stringify([{ schema: { elements }, rows }])];
       }
       default:
         return [200, ''];
