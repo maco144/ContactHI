@@ -64,13 +64,13 @@ export class Browser {
     return new Browser(proc, port, profile);
   }
 
-  async page(width = 390): Promise<Page> {
+  async page(width = 390, height = 800): Promise<Page> {
     const res = await fetch(`http://127.0.0.1:${this.port}/json/new?about:blank`, { method: 'PUT' });
     const { webSocketDebuggerUrl } = (await res.json()) as { webSocketDebuggerUrl: string };
     const page = await Page.open(webSocketDebuggerUrl);
     await page.send('Page.enable');
     await page.send('Runtime.enable');
-    await page.send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: width < 600 });
+    await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 600 });
     return page;
   }
 

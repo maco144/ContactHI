@@ -1,5 +1,5 @@
 /**
- * The page at /me in a real headless Chromium at phone width (390 px), against
+ * The page at /me in a real headless Chromium, at phone width (390 px) unless a test says otherwise, against
  * the real routes and a fake SpacetimeDB: what a person sees and can do.
  */
 import assert from 'node:assert/strict';
@@ -23,12 +23,14 @@ before(async () => {
   const { preferencesRouter } = await import('../src/routes/preferences');
   const { sendRouter } = await import('../src/routes/send');
   const { inboxRouter } = await import('../src/routes/inbox');
+  const { recipientRouter } = await import('../src/routes/recipient');
   const { meRouter } = await import('../src/routes/me');
   const server = express();
   installJsonBody(server);
   server.use('/v1/preferences', preferencesRouter);
   server.use('/v1/send', sendRouter);
   server.use('/v1/inbox', inboxRouter);
+  server.use('/v1/recipient', recipientRouter);
   server.use('/me', meRouter);
   app.on('request', server);
   browser = await Browser.launch();
@@ -615,4 +617,145 @@ test('messages that all came in the last minutes are read again whole, so one re
   assert.equal(await answer(page, '#refresh'), '1 message, 1 unread.');
   assert.equal(await text(page, '#messages li .text'), 'b');
   assert.deepEqual(page.errors, []);
+});
+
+/** Saves one rule and puts one test message in the inbox, shown. */
+async function ruleAndMessage(p: Page) {
+  await addRule(p, '5');
+  await p.press('#save-rules');
+  assert.match(await answer(p, '#save-rules'), /Rules saved/);
+  await clearStatus(p);
+  await p.press('#test');
+  assert.equal(await answer(p, '#test'), 'Test message delivered: it is in your messages below.');
+}
+
+test('one message is deleted only after a clear yes; cancelled or refused, it stays and says so', async () => {
+  const did = await makeKey(page);
+  await ruleAndMessage(page);
+  await page.press('#test');
+  await page.until(`document.querySelectorAll('#messages li').length === 2`);
+  assert.equal(await text(page, '#messages li .kind'), 'news: ');
+  await clearStatus(page);
+
+  page.answer = false;
+  await page.press('#messages li:first-child .delete');
+  assert.equal(await answer(page, '#messages li:first-child .delete'), 'Not deleted.');
+  assert.match(page.dialogs[0], /^Delete this message for good\?.*cannot be brought back.*What stays: the note that it was delivered/);
+  assert.equal(db.inbox.length, 2);
+  page.answer = true;
+
+  db.broken.delete_message = [500, 'down'];
+  await clearStatus(page);
+  await page.press('#messages li:first-child .delete');
+  const refused = await answer(page, '#messages li:first-child .delete');
+  assert.match(refused, /^Not deleted\. The router cannot reach its storage/);
+  assert.equal(await page.eval(`document.querySelector('#messages li:first-child .status').className`), 'status bad');
+  assert.equal(await page.eval(`document.querySelectorAll('#messages li').length`), 2);
+  delete db.broken.delete_message;
+
+  const first = await page.eval<string>(`document.querySelector('#messages li:first-child .text').textContent`);
+  await clearStatus(page);
+  await page.press('#messages li:first-child .delete');
+  assert.equal(await answer(page, '#refresh'), 'Message deleted for good.');
+  assert.equal(db.inbox.length, 1);
+  assert.equal(db.inbox[0][1], did);
+  assert.equal(await page.eval(`document.querySelectorAll('#messages li').length`), 1);
+  assert.equal(await page.eval(`document.activeElement === document.querySelector('#messages li .delete')`), true, 'focus goes to the next message');
+  // Gone also after checking again; a message the router no longer holds is not "deleted".
+  await clearStatus(page);
+  await page.press('#refresh');
+  assert.match(await answer(page, '#refresh'), /^1 message, 1 unread\.$/);
+  db.inbox = [];
+  db.messages.clear(); // deleted elsewhere meanwhile
+  await clearStatus(page);
+  await page.press('#messages li .delete');
+  assert.match(await answer(page, '#messages li .delete'), /^Not deleted: the router does not hold this message now/);
+  assert.notEqual(first, '');
+  assert.deepEqual(page.errors, []);
+});
+
+test('deleting everything says what goes and stays, refuses quietly on cancel, says a failure, and keeps the key until asked', async () => {
+  const did = await makeKey(page);
+  await ruleAndMessage(page);
+  const seed = await page.eval<string>(`localStorage.getItem('chi.me.seed')`);
+  await clearStatus(page);
+
+  page.answer = false;
+  await page.press('#delete-all');
+  assert.equal(await answer(page, '#delete-all'), 'Nothing was deleted.');
+  const asked = page.dialogs[0];
+  assert.match(asked, /^Delete everything of this address, for good\? This cannot be undone\./);
+  assert.match(asked, /Deleted: your rules and every message to you, read or not\./);
+  assert.match(asked, /Stays: for each message, the note that it was delivered.*messages you sent to others/);
+  assert.match(asked, /Your key stays in this browser until you choose to forget it\.$/);
+  assert.equal(db.records.size, 1);
+  assert.equal(db.inbox.length, 1);
+  page.answer = true;
+
+  db.broken.delete_recipient = [500, 'down'];
+  await clearStatus(page);
+  await page.press('#delete-all');
+  assert.match(await answer(page, '#delete-all'), /^Deleting was not confirmed\. The router cannot reach its storage/);
+  assert.equal(await page.eval(`document.querySelector('#erase > .status').className`), 'status bad');
+  assert.equal(db.records.size, 1);
+  assert.equal(await page.eval(`document.querySelectorAll('#messages li').length`), 1, 'nothing looks deleted');
+  assert.equal(await visible(page, '#forget-after'), false);
+  delete db.broken.delete_recipient;
+
+  await clearStatus(page);
+  await page.press('#delete-all');
+  assert.match(await answer(page, '#delete-all'), /^Deleted for good: your rules and 1 message\. Every sender is now refused\. Your key is still in this browser/);
+  assert.equal(db.records.size, 0);
+  assert.equal(db.inbox.length, 0);
+  assert.equal(db.deleted.has(did), true);
+  assert.equal(await page.eval(`document.querySelectorAll('#messages li, #rule-list .rule').length`), 0);
+  assert.match(await text(page, '#rules-state'), /^No rules saved yet/);
+  assert.equal(await page.eval(`localStorage.getItem('chi.me.seed')`), seed, 'the key is only forgotten when asked');
+  await clearStatus(page);
+  await page.press('#test');
+  assert.equal(await answer(page, '#test'), 'Save your rules first: until then, every message to you is refused.');
+
+  // Forgetting asks too; then the key is gone.
+  assert.ok(await visible(page, '#forget-after'));
+  page.dialogs = [];
+  await page.press('#forget-after');
+  await page.until(`document.readyState === 'complete' && !localStorage.getItem('chi.me.seed') && !document.getElementById('no-key').hidden`);
+  assert.match(page.dialogs[0], /^Forget the key in this browser\?/);
+  assert.deepEqual(page.errors, []);
+});
+
+test('at 360x640, 390x844 and desktop: no sideways scroll, 44 px controls on a phone, every control labelled and reachable by keyboard', async () => {
+  const sizes: [number, number][] = [[360, 640], [390, 844], [1280, 800]];
+  const seed = await (async () => { await makeKey(page); await ruleAndMessage(page); return page.eval<string>(`localStorage.getItem('chi.me.seed')`); })();
+  for (const [w, h] of sizes) {
+    const p = await browser.page(w, h);
+    await p.goto(`${url}/me`);
+    // Before a key: the first screen.
+    assert.equal(await p.eval('document.documentElement.scrollWidth <= innerWidth'), true, `no sideways scroll at ${w} px before a key`);
+    await p.eval(`localStorage.setItem('chi.me.seed', ${JSON.stringify(seed)})`);
+    await p.goto(`${url}/me`);
+    await p.until(`!document.getElementById('inbox').hidden && document.querySelector('#rule-list .rule')`);
+    await p.press('#refresh');
+    await p.until(`document.querySelector('#messages li .delete')`);
+    await p.eval(`document.querySelectorAll('details').forEach((d) => { d.open = true })`);
+    await p.eval(`document.getElementById('forget-after').hidden = false`);
+    assert.equal(await p.eval('document.documentElement.scrollWidth <= innerWidth'), true, `no sideways scroll at ${w} px`);
+    const controls = await p.eval<{ what: string; h: number; name: string; tab: number; right: number }[]>(`[...document.querySelectorAll('button, select, input, textarea, summary')]
+      .filter((e) => e.getClientRects().length && !e.closest('[hidden]'))
+      .map((e) => {
+        const r = (e.type === 'checkbox' ? e.closest('label') : e).getBoundingClientRect();
+        const name = e.matches('button, summary') ? e.textContent.trim() : [...e.labels].map((l) => l.textContent.trim()).join(' ');
+        return { what: e.id || e.className || e.tagName, h: r.height, name, tab: e.tabIndex, right: r.right };
+      })`);
+    assert.ok(controls.length >= 15, `controls found at ${w} px: ${controls.length}`);
+    for (const c of controls) {
+      assert.ok(c.name, `${c.what} has a label at ${w} px`);
+      assert.ok(c.tab >= 0, `${c.what} is reachable by keyboard at ${w} px`);
+      assert.ok(c.right <= w + 0.5, `${c.what} stays on screen at ${w} px`);
+      if (w < 600) assert.ok(c.h >= 44, `${c.what} is ${c.h} px high at ${w} px`);
+    }
+    // Nothing clickable is anything but a native control.
+    assert.equal(await p.eval(`[...document.querySelectorAll('[onclick], [tabindex]:not(pre, span)')].length`), 0);
+    p.close();
+  }
 });
