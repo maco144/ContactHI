@@ -5,6 +5,7 @@ import { staticPage } from './staticPage';
  * GET /privacy and GET /terms: plain pages in the style of the front page.
  * Every statement here must follow from the code or the docs of this repo, or
  * from what the operator states about the server (logs, backups, web server).
+ * A `<mark>` is a point the operator still has to fill in.
  */
 // The front page's style, then what a long page of text needs on top of it.
 const STYLE = `${ROOT_STYLE}
@@ -14,7 +15,8 @@ h2{color:#e0e0e0;font-size:.95rem;margin:1.8rem 0 .5rem;padding-top:1.2rem;borde
 .sub{margin-bottom:1rem}
 p,li{font-size:.85rem;margin-bottom:.6rem;overflow-wrap:anywhere}
 ul{padding-left:1.2rem}
-b,code{color:#00ff41;font-weight:normal}`;
+b,code{color:#00ff41;font-weight:normal}
+mark{background:transparent;color:#ffb000;border:1px dashed #ffb000;padding:0 .25rem}`;
 
 const OPERATOR = 'Rising Sun, 95 W. Court St, Doylestown, PA 18901';
 
@@ -41,7 +43,7 @@ ${body}
 </html>`;
 }
 
-const PRIVACY = page('Privacy', 'PRIVACY', `
+const PRIVACY = page('Privacy', 'PRIVACY · DRAFT', `
   <h1>Privacy</h1>
   <p class="sub">What the router at chi.delivery keeps, why, who can read it, how long, and how to delete it.</p>
 
@@ -76,8 +78,8 @@ const PRIVACY = page('Privacy', 'PRIVACY', `
     <li><b>Your rules:</b> until you replace them with newer signed rules or delete your address.</li>
     <li><b>Used request signatures:</b> about one hour.</li>
     <li><b>Monthly counts per sender and deleted addresses:</b> they stay.</li>
-    <li><b>Logs:</b> 30 days.</li>
-    <li><b>Backups:</b> the router's database is backed up every night, encrypted, and copied to another place. Each backup is kept 30 days, so what you delete can stay in a backup for up to 30 days more.</li>
+    <li><b>Logs:</b> not kept for a set time. The router's logs are rotated by size, at most 3 files of 100 MB each, so older lines are dropped as new ones come in, and they are removed when the router's container is replaced. They hold no IP addresses.</li>
+    <li><b>Backups:</b> today the server's copies in another place are kept in a shared archive with no end date, so what you delete can stay in such a copy. A separate encrypted backup of this database is being set up. <mark>OPEN: how long backups are kept, once that backup is in place.</mark></li>
   </ul>
 
   <h2>How to delete it</h2>
