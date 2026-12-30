@@ -17,6 +17,8 @@
     any: 'anything', inform: 'news (inform)', collect: 'questions (collect)',
     authorize: 'approvals (authorize)', escalate: 'escalations (escalate)', result: 'results (result)',
   };
+  // Plain words for what a message is about, by the first part of its intent.
+  const KINDS = { inform: 'news', collect: 'a question', authorize: 'asks approval', escalate: 'an escalation', result: 'a result' };
   const DAY = 86400;
   const TIMEOUT_MS = 15000;
   const SHOWN_CHARS = 2000; // of one message, until "Show all"
@@ -59,9 +61,13 @@
     line.scrollIntoView({ block: 'nearest' });
   }
 
-  /** Plain words for a refusal from the router. */
-  function plain(r) {
+  /**
+   * Plain words for a refusal from the router. `deleting`: a delete was refused,
+   * where a 503 means this router cannot delete yet.
+   */
+  function plain(r, deleting) {
     const code = r.body.reason || r.body.error;
+    if (deleting && r.status === 503) return 'Deleting is not switched on at this router yet. Try again later.';
     switch (code) {
       case 'RECIPIENT_NOT_FOUND': return 'Save your rules first: until then, every message to you is refused.';
       case 'RATE_LIMIT_EXCEEDED': return 'The daily limit in your rules is reached for this sender.';
@@ -116,7 +122,7 @@
   function showBackup() {
     const done = $('backed-up').checked;
     $('backup').classList.toggle('done', done);
-    for (const id of ['rules', 'inbox']) $(id).hidden = !done;
+    for (const id of ['rules', 'inbox', 'erase']) $(id).hidden = !done;
     if (done && current === undefined && !loading) loadRules().catch((err) => say($('save-rules'), err.message, false));
   }
 
@@ -225,12 +231,13 @@
     store.drop(SEED);
     location.reload();
   };
-  $('forget').onclick = () => {
-    if (!confirm('Forget the key in this browser? Without a copy of it, this address and its messages are lost.')) return;
+  function forgetKey(question) {
+    if (!confirm(question)) return;
     if (store.get(SEED) === me.seed) store.drop(SEED);
     store.drop(backedUpKey(me.did));
     location.reload();
-  };
+  }
+  $('forget').onclick = () => forgetKey('Forget the key in this browser? Without a copy of it, this address and its messages are lost.');
   // Another tab made or forgot a key: show what this browser now holds.
   addEventListener('storage', (e) => { if (e.key === SEED && e.newValue !== (me && me.seed)) location.reload(); });
 
@@ -375,6 +382,43 @@
     });
   }
 
+  /** Takes a deleted message out of what this page keeps and shows. */
+  function dropMessage(id) {
+    for (const kept of Object.values(inbox)) {
+      const m = kept.found.get(id);
+      if (!m) continue;
+      kept.found.delete(id);
+      kept.chars -= size(m);
+      if (kept.from === id) kept.from = ''; // read everything again next time
+    }
+    const at = messages.findIndex((m) => m.message_id === id);
+    if (at < 0) return;
+    messages.splice(at, 1);
+    if (at < shown) shown--;
+    $('more').hidden = shown >= messages.length;
+  }
+
+  function deleteButton(li, m) {
+    const del = li.querySelector('.delete');
+    on(del, async () => {
+      if (!confirm('Delete this message for good? Its text is deleted from this router and cannot be brought back. ' +
+          'What stays: the note that it was delivered (without its text), so its sender can still see that it was.')) {
+        return say(del, 'Not deleted.', false);
+      }
+      const r = await post('/v1/inbox/delete', await Chi.request(me, 'inbox.delete', ROUTER, { message_id: m.message_id }))
+        .catch((err) => { throw new Error(`Not deleted. ${err.message}`); });
+      if (r.status === 404) {
+        throw new Error('Not deleted: the router does not hold this message now. It may be deleted already, or still on its way. Check for messages again.');
+      }
+      if (!r.ok || r.body.deleted !== true) throw new Error(`Not deleted. ${plain(r, true)}`);
+      dropMessage(m.message_id);
+      const next = li.nextElementSibling || li.previousElementSibling;
+      li.remove();
+      say($('refresh'), 'Message deleted for good.', true);
+      ((next && next.querySelector('.delete')) || $('refresh')).focus();
+    });
+  }
+
   /** `full` in `el`, cut after `max` characters with a "Show all" button behind it. */
   function shorten(el, full, max) {
     el.textContent = full.length > max ? `${full.slice(0, max)}…` : full;
@@ -392,6 +436,8 @@
     const li = $('message').content.firstElementChild.cloneNode(true);
     try {
       li.querySelector('.state').textContent = m.read ? 'read' : 'new';
+      const kind = KINDS[String(m.intent).split('.')[0]];
+      if (kind) li.querySelector('.kind').textContent = `${kind}: `;
       shorten(li.querySelector('.intent'), String(m.intent), SHOWN_INTENT);
       li.querySelector('.when').textContent = new Date(m.created_at).toLocaleString();
       const type = SENDER_TYPES[m.sender_type];
@@ -402,6 +448,7 @@
       li.querySelector('.text').textContent = 'This message could not be shown.';
     }
     try { markButton(li, m); } catch { li.querySelector('.mark').remove(); }
+    try { deleteButton(li, m); } catch { li.querySelector('.delete').remove(); }
     $('messages').append(li);
   }
 
@@ -531,6 +578,41 @@
       ? 'Test message delivered: it is in your messages below.'
       : 'Test message delivered. It is not in this list: "Unread only" or many messages may hide it.', true);
   });
+
+  // --- 4. Delete everything -----------------------------------------------
+
+  const ERASE = 'Delete everything of this address, for good? This cannot be undone.\n\n' +
+    'Deleted: your rules and every message to you, read or not.\n\n' +
+    'Stays: for each message, the note that it was delivered (without its text), which its sender can still see; ' +
+    'how many messages each sender sent (not to whom); messages you sent to others; ' +
+    'and a note of this address and when it was deleted, so old rules cannot bring it back. ' +
+    'A message on its way at this very moment can still arrive.\n\n' +
+    'Afterwards every sender is refused, as if this address had never been used. ' +
+    'Your key stays in this browser until you choose to forget it.';
+
+  on($('delete-all'), async () => {
+    const button = $('delete-all');
+    if (!confirm(ERASE)) return say(button, 'Nothing was deleted.', false);
+    const r = await post('/v1/recipient/delete', await Chi.request(me, 'recipient.delete', ROUTER, {}))
+      .catch((err) => { throw new Error(`Deleting was not confirmed. ${err.message}`); });
+    if (!r.ok || r.body.deleted !== true) throw new Error(`Deleting was not confirmed. ${plain(r, true)}`);
+    reads++; // a check still running shows nothing
+    for (const k of Object.keys(inbox)) delete inbox[k];
+    markedHere.clear();
+    messages = [];
+    shown = 0;
+    older = 0;
+    $('messages').replaceChildren();
+    $('more').hidden = true;
+    showRules(null);
+    sent = null;
+    $('forget-after').hidden = false;
+    const n = Number(r.body.messages_deleted) || 0;
+    say(button, `Deleted for good: your rules and ${n} message${n === 1 ? '' : 's'}. Every sender is now refused. ` +
+      'Your key is still in this browser: keep it to save new rules later, or forget it.', true);
+  });
+  $('forget-after').onclick = () => forgetKey('Forget the key in this browser too? Its rules and messages are already deleted. ' +
+    'Without a copy of the key, this address can never be used again.');
 
   // --- Start --------------------------------------------------------------
 

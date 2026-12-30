@@ -8,19 +8,26 @@ h2{font-size:1rem;margin:0 0 .8rem}
 .sub,.note{color:var(--dim)}
 section{border-top:1px solid var(--line);padding:1.4rem 0}
 code,pre{display:block;overflow-wrap:anywhere;white-space:pre-wrap;background:transparent;border:1px solid var(--line);padding:.5rem;margin:.4rem 0 .8rem;font:inherit}
-button{font:inherit;color:var(--bg);background:var(--accent);border:0;padding:.5rem .9rem;margin:.2rem .4rem .2rem 0;cursor:pointer}
+/* Every control is at least 44 px high, a finger's width. */
+button{font:inherit;color:var(--bg);background:var(--accent);border:0;min-height:44px;padding:.5rem .9rem;margin:.2rem .4rem .2rem 0;cursor:pointer;max-width:100%;overflow-wrap:anywhere}
+button.danger{background:var(--bad)}
 button.quiet{color:var(--link);background:transparent;border:1px solid var(--line)}
 button[aria-disabled=true]{cursor:wait;outline:1px dashed var(--dim);outline-offset:-4px}
 button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid var(--link);outline-offset:2px}
 input,select,textarea{font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--line);padding:.35rem;max-width:100%}
+input:not([type=checkbox]),select{min-height:44px}
+input[type=checkbox]{width:1.2rem;height:1.2rem;margin:0 .6rem 0 0;flex:none}
 label[for=seed-in]{display:block;margin-top:.4rem}
 #seed-in{display:block;width:100%;margin:.4rem 0;resize:vertical}
 .count{width:7em}
 details{margin:.6rem 0}
-summary{cursor:pointer;color:var(--link)}
+summary{cursor:pointer;color:var(--link);padding:11px 0}
+dt{font-weight:bold;margin-top:.6rem}
+dd{margin:0 0 0 1rem;color:var(--dim)}
 .warn{color:var(--bad)}
 .rule{display:flex;flex-wrap:wrap;gap:.4rem 1rem;align-items:center;border:1px solid var(--line);padding:.6rem;margin-bottom:.6rem}
-.row{display:block;margin:.8rem 0}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:0 .6rem;min-height:44px;margin:.6rem 0}
+.row input[type=checkbox]{margin:0}
 ol{list-style:none;padding:0}
 li{border:1px solid var(--line);padding:.6rem;margin:.6rem 0}
 li.read{border-style:dashed}

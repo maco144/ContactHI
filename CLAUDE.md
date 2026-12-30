@@ -213,7 +213,7 @@ Router tries channels in the order declared in the recipient's preference rules.
 | `GET` | `/v1/health` | Node health + capabilities |
 | `GET` | `/v1/ready` | 200 only if this router can use SpacetimeDB now, else 503 |
 | `POST` | `/v1/preferences/get` | A recipient reads back its own stored record (signed) |
-| `GET` | `/me` | Page for recipients: makes a key in the browser, signs rules, reads the inbox (`routes/me.ts`, `public/`; only with `ME_PAGE=on`, else 404; `noindex`) |
+| `GET` | `/me` | Page for recipients: makes a key in the browser, signs rules, reads and deletes messages, deletes the address (`routes/me.ts`, `public/`; only with `ME_PAGE=on`, else 404; `noindex`) |
 | `GET` | `/` | Root info page |
 
 `/v1/check-permission` takes `{sender_did, sender_type, recipient_did, intent}` and
@@ -388,7 +388,7 @@ The form on chi.contact posts to `/api/contact`, which the web server passes to 
 - `scripts/test-spacetime.sh` runs the module and the router against a throwaway local
   engine: caller checks on every reducer and procedure, table access, send → status → inbox. Run it when you
   change either side; a new reducer or procedure must be added to its `CALLS` or `PROCEDURES` list or it fails
-- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 131 tests; `tsconfig.test.json` type-checks `src/` and `tests/` first):
+- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 134 tests; `tsconfig.test.json` type-checks `src/` and `tests/` first):
   `consent.test.ts` runs a real router process against a fake SpacetimeDB (`fakeSpacetime.ts`);
   `preferences.test.ts` checks registration and the meaning of every rule;
   `send.test.ts` checks sender signatures on `/v1/send` with envelopes from the SDK;
@@ -399,7 +399,7 @@ The form on chi.contact posts to `/api/contact`, which the web server passes to 
   `webhook.test.ts` checks which webhook addresses are refused and that the SDK's `verifyWebhook` accepts a real delivery (TLS fixture in `tests/fixtures/`);
   `receipt.test.ts` checks delivery receipts with the SDK's `verifyReceipt`;
   `me.test.ts` runs the `/me` page's own `public/chi.js`: key, rule, message, read;
-  `mePage.test.ts` runs `/me` in headless Chromium at 390 px (`tests/browser.ts`, DevTools protocol, no package;
+  `mePage.test.ts` runs `/me` in headless Chromium at 390 px, plus 360x640, 390x844 and desktop for layout, and both deletions (`tests/browser.ts`, DevTools protocol, no package;
   `CHROME`, else a Playwright cache in `~/.cache/ms-playwright`, else `google-chrome`, `google-chrome-stable`,
   `chromium` or `chromium-browser` on `PATH` or in `/usr/bin`, else it fails);
   `findChrome.test.ts` checks that lookup order with fake paths;
