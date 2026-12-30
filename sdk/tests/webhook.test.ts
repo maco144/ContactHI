@@ -81,5 +81,7 @@ describe('verifyWebhook', () => {
     expect(await verifyWebhook('not json', { recipient_did })).toBeNull()
     expect(await verifyWebhook(null, { recipient_did })).toBeNull()
     expect(await verifyWebhook(body, { recipient_did: 'did:chi:cosmos1abc' })).toBeNull()
+    const { body: badType } = await delivery({ recipient_did: `${await didFromPrivateKey(RECIPIENT_KEY)}#ZZ` })
+    expect(await verifyWebhook(badType, { recipient_did })).toBeNull() // routers refuse it too
   })
 })

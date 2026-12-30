@@ -879,7 +879,7 @@ POSTs to the `webhook_url` of the recipient's preference record (§5.2), with `C
 }
 ```
 
-`envelope` is the complete envelope as the router received it: `recipient_did` as the sender wrote it, `ttl_seconds`, `priority` and `signature` included. The other fields are copies of envelope fields, kept for receivers written before `envelope` was added; they are not signed on their own and a receiver MUST NOT trust them.
+`envelope` is the complete envelope as the router received it: `recipient_did` as the sender wrote it, `ttl_seconds`, `priority` and `signature` included. The other fields are copies of envelope fields, kept for receivers written before `envelope` was added; they are not signed on their own and a receiver MUST NOT trust them. Because `payload` appears twice, a body can be about twice the size of the envelope, so a receiver SHOULD accept bodies up to 2 MB.
 
 There is no shared secret: anyone who knows the URL can POST to it. A receiver MUST check, before acting on a delivery:
 

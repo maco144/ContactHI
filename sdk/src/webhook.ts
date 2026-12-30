@@ -8,7 +8,7 @@
  */
 
 import { canonicalRecipient } from './did'
-import { validateEnvelope, verifyEnvelope } from './envelope'
+import { isExpired, validateEnvelope, verifyEnvelope } from './envelope'
 import type { ChiEnvelope } from './types'
 
 /** Routers accept a message up to 5 minutes old and deliver at once; the rest is clock difference. */
@@ -52,7 +52,7 @@ export async function verifyWebhook(
   const now = expected.now ?? Date.now()
   const age = now - envelope.created_at
   if (age > (expected.max_age_ms ?? DEFAULT_MAX_AGE_MS) || age < -MAX_CLOCK_SKEW_MS) return null
-  if (now > envelope.created_at + envelope.ttl_seconds * 1000) return null
+  if (isExpired(envelope, now)) return null
 
   return (await verifyEnvelope(envelope)) ? envelope : null
 }
