@@ -1,3 +1,4 @@
+import { STYLE as ROOT_STYLE } from './root';
 import { staticPage } from './staticPage';
 
 /**
@@ -5,22 +6,16 @@ import { staticPage } from './staticPage';
  * Every statement here must follow from the code or the docs of this repo; a
  * `<mark>` is a point the operator still has to fill in.
  */
-const STYLE = `*{box-sizing:border-box;margin:0;padding:0}
-body{background:#0a0a0a;color:#e0e0e0;font-family:'JetBrains Mono',ui-monospace,monospace;font-size:14px;line-height:1.6;padding:2rem 16px}
-.box{border:1px solid #222;padding:2.5rem 2rem;max-width:680px;margin:0 auto}
-.label{color:#606060;font-size:.7rem;letter-spacing:.1em;margin-bottom:1.5rem}
-h1{color:#ffb000;font-size:1.4rem;margin-bottom:.4rem}
+// The front page's style, then what a long page of text needs on top of it.
+const STYLE = `${ROOT_STYLE}
+body{display:block;line-height:1.6}
+.box{max-width:680px;margin:0 auto}
 h2{color:#e0e0e0;font-size:.95rem;margin:1.8rem 0 .5rem;padding-top:1.2rem;border-top:1px solid #1a1a1a}
-.sub{color:#606060;font-size:.82rem;margin-bottom:1rem}
+.sub{margin-bottom:1rem}
 p,li{font-size:.85rem;margin-bottom:.6rem;overflow-wrap:anywhere}
 ul{padding-left:1.2rem}
-b{color:#00ff41;font-weight:normal}
-code{color:#00ff41}
-mark{background:transparent;color:#ffb000;border:1px dashed #ffb000;padding:0 .25rem}
-a{color:#00d4ff;text-decoration:none}
-.links{margin-top:1.8rem;display:flex;gap:1.5rem;flex-wrap:wrap}
-.links a{font-size:.78rem}
-.links a:hover{color:#00ff41}`;
+b,code{color:#00ff41;font-weight:normal}
+mark{background:transparent;color:#ffb000;border:1px dashed #ffb000;padding:0 .25rem}`;
 
 const OPERATOR = 'Rising Sun, 95 W. Court St, Doylestown, PA 18901';
 
@@ -61,7 +56,7 @@ const PRIVACY = page('Privacy', 'PRIVACY · DRAFT', `
     <li><b>A record of each message</b> the router accepted: its ID, the sender's address and stated type, your address, its intent (for example <code>inform.shipping_update</code>), priority, lifetime, the kind of content, when the router accepted it, when it expires, which router took it, and which message it answers. Why: rate limits are counted from these, and the delivery status refers to them.</li>
     <li><b>The text and data of a message</b>, when it is delivered to your inbox on this router. Why: so you can read it there. A message delivered to your webhook is passed on and its text is not kept in the database.</li>
     <li><b>The delivery status</b> of each message: its ID, whether it is pending, delivered, read, answered, failed or expired, the channel used, the times of those steps and an error code. No sender, recipient or text. Why: the sender can see whether its message arrived.</li>
-    <li><b>A monthly count per sender</b>: the sender's address, the month, and how many of its messages were delivered. Recipients are not counted.</li>
+    <li><b>A monthly count per sender</b>: the sender's address, the month, and how many of its messages were delivered. Why: to see how much each sender uses the router. Recipients are not counted.</li>
     <li><b>Signatures of signed requests</b> already used (to read, mark or delete your messages, read back your rules, or delete your address), with the time. Why: so no one can send the same request twice.</li>
     <li><b>A deleted address</b> and the time it was deleted. Why: so an older copy of your rules cannot be brought back after you deleted them.</li>
   </ul>
@@ -71,6 +66,7 @@ const PRIVACY = page('Privacy', 'PRIVACY · DRAFT', `
     <li><b>The operator can read the text of your messages.</b> Messages are not encrypted for the recipient. The operator can read everything listed above.</li>
     <li>You can read the messages in your own inbox, with a request signed by your key.</li>
     <li>The delivery status is not secret: anyone who knows a message ID can look it up at <code>GET /v1/status/</code>. It holds no sender, recipient or text.</li>
+    <li>Anyone can ask the router whether a given kind of sender and message would be allowed to you now, and on which channels (<code>POST /v1/check-permission</code>). The answer is yes or no and the channels; it does not show your rules, limits, hours or blocked senders.</li>
     <li>Everything else can be read only by the operator and by the routers the operator has allowed.</li>
   </ul>
 
@@ -94,7 +90,7 @@ const PRIVACY = page('Privacy', 'PRIVACY · DRAFT', `
   </ul>
 
   <h2>Your IP address</h2>
-  <p>The router counts requests per IP address, at most 200 a minute, to slow down abuse. It holds that count only in memory and forgets it within minutes. It does not write your IP address to the database, and its own logs do not contain it. <mark>OPEN: whether the web server in front of the router logs IP addresses, and for how long.</mark></p>
+  <p>The router counts requests per IP address, at most 200 a minute, to slow down abuse. It holds that count only in memory and forgets it within minutes. It does not write the IP address you connect from to the database or to its logs. <mark>OPEN: whether the web server in front of the router logs IP addresses, and for how long.</mark></p>
 
   <h2>Logs</h2>
   <p>For each message the router logs its ID, the sender's address, the recipient's address and the intent, and whether it was refused, delivered or failed, and why. It does not log the text of a message.</p>
@@ -103,7 +99,7 @@ const PRIVACY = page('Privacy', 'PRIVACY · DRAFT', `
   <p>Before it keeps a message that your rules allow, the router asks a threat feed whether the sender is a known source of abuse <mark>OPEN: that this is nullcone.ai on chi.delivery</mark>. It sends only the sender's address, plus the name of the router software and of this router. It does not send your address, the message or anyone's IP address. The answer is remembered in memory for at most 5 minutes. If the feed cannot be reached, the message goes on.</p>
 
   <h2>Webhooks</h2>
-  <p>If your rules name a webhook address, the router sends the whole message there: the sender's address and stated type, the intent, the text and data, and the message exactly as the sender signed it. You chose that address; what happens to the message there is up to whoever runs it. The router connects only to public internet addresses, follows no redirect and does not read the reply.</p>
+  <p>If your rules name a webhook address, the router sends the whole message there: the sender's address and stated type, the intent, the text and data, and the message exactly as the sender signed it. You chose that address; what happens to the message there is up to whoever runs it. The router connects only to public internet addresses, follows no redirect and does not read the reply. If delivery fails, the reason is logged, and it can include the address of the webhook's server.</p>
   <p>The router has code for push, SMS and e-mail, but your rules cannot hold a phone number, e-mail address or push token, so it does not use them.</p>
 `);
 
