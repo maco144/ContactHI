@@ -6,7 +6,7 @@
 #
 # Usage: STDB_BIN=/path/to/spacetimedb-standalone scripts/test-spacetime.sh
 #   Engine 2.0.4: the spacetime-*.tar.gz asset of the SpacetimeDB v2.0.4 release.
-#   Needs cargo (wasm32-unknown-unknown), node, curl, jq, openssl 3. Touches no real database.
+#   Needs cargo (wasm32-unknown-unknown), node, curl, jq, openssl 3, a C compiler. Touches no real database.
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -34,7 +34,11 @@ WASM="${CARGO_TARGET_DIR:-router/spacetimedb-module/target}/wasm32-unknown-unkno
 [ -d router/router-node/node_modules ] || npm ci --prefix router/router-node
 npm run -s build --prefix router/router-node
 
-"$STDB_BIN" start --listen-addr "127.0.0.1:$STDB_PORT" --data-dir "$TMP/data" --non-interactive \
+# The engine's wall clock can be moved on (scripts/clock-shift.c): SQL cannot set an Option column.
+cc -shared -fPIC -O2 -o "$TMP/clock-shift.so" scripts/clock-shift.c -ldl
+shift_clock() { printf '%020d' "$1" | dd of="$TMP/shift" conv=notrunc status=none; } # seconds
+shift_clock 0
+CLOCK_SHIFT_FILE="$TMP/shift" LD_PRELOAD="$TMP/clock-shift.so" "$STDB_BIN" start --listen-addr "127.0.0.1:$STDB_PORT" --data-dir "$TMP/data" --non-interactive \
   --jwt-pub-key-path "$TMP/pub" --jwt-priv-key-path "$TMP/priv" >"$TMP/engine.log" 2>&1 & PIDS+=($!)
 wait_for "$STDB/v1/ping"
 for who in owner router other; do curl -s -X POST "$STDB/v1/identity" >"$TMP/$who.json"; done
@@ -272,10 +276,15 @@ check "its id stays used"        530 "$(post "$ROUTER" call/submit_message '["o-
 check "also through the router"  "409 DUPLICATE_MESSAGE" "$(send o-90) $(jq -r .error "$TMP/sent")"
 check "a 1 ms keep is held to 90 days" 200 "$(post "$ROUTER" call/delete_old_messages "[1]")"
 check "89 days and delivered now: both stay" "1 1 1 1" "$(rows messages o-del) $(rows agent_inbox o-del) $(rows messages o-89) $(rows agent_inbox o-89)"
-# The owner moves o-del's delivery and o-89's acceptance 90 days back, as if the time passed.
-check "the owner backdates o-del"  200 "$(post "$OWNER" sql "UPDATE acks SET delivered_at = $((NOW - KEEP - 1000)) WHERE message_id = 'o-del'")"
+# The owner moves o-89's acceptance 90 days back. o-del's delivery cannot be moved the same
+# way (SQL in engine 2.0.4 has no literal for an Option column), so the engine's clock moves
+# 90 days on for the next sweep, as if the time passed, and back.
 check "the owner backdates o-89"   200 "$(post "$OWNER" sql "UPDATE messages SET created_at = $((NOW - KEEP - 1000)) WHERE message_id = 'o-89'")"
-check "the next sweep"           200 "$(post "$ROUTER" call/delete_old_messages "[$KEEP]")"
+shift_clock $(((KEEP + 1000) / 1000))
+check "the engine's clock is 90 days on" true "$(post "$ROUTER" call/register_node '["clock","http://x"]' >/dev/null
+  post "$OWNER" sql "SELECT last_seen FROM router_nodes WHERE node_id = 'clock'" >/dev/null; jq ".[0].rows[0][0] > $((NOW + KEEP))" "$TMP/out")"
+check "the next sweep, 90 days on" 200 "$(post "$ROUTER" call/delete_old_messages "[$KEEP]")"
+shift_clock 0
 check "delivered and unread: gone" "0 0 0 0" "$(rows messages o-del) $(rows agent_inbox o-del) $(rows messages o-89) $(rows agent_inbox o-89)"
 check "its ack stays delivered"  "delivered agent-inbox" "$(ack o-del | jq -r '"\(.status) \(.channel_used)"')"
 check "the month's count stays"  "$MONTH" "$(month)"

@@ -162,6 +162,9 @@ npm test               # jest
   for you.
 - A reducer that returns `Err` answers HTTP 530. A procedure's `Err` is an ordinary value:
   HTTP 200 with `[1, "reason"]`, against `[0, value]` for `Ok`.
+- SQL has no literal for an `Option` column (2.0.4's parser takes only plain types, strings,
+  timestamps, bytes, identities and uuids): `UPDATE … SET delivered_at = …` is a 400 whatever
+  you write. `scripts/test-spacetime.sh` moves its engine's clock instead (`scripts/clock-shift.c`).
 - Making a table private, adding a table and adding an index all migrate in place on
   `spacetime publish` and keep the rows. Never pass `--delete-data`.
 
