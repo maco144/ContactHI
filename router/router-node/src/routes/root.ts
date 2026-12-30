@@ -1,5 +1,4 @@
-import { createHash } from 'crypto';
-import { Request, Response } from 'express';
+import { staticPage } from './staticPage';
 
 /** GET /: what this node is, and where people and developers go next. */
 const STYLE = `*{box-sizing:border-box;margin:0;padding:0}
@@ -41,15 +40,12 @@ const PAGE = `<!DOCTYPE html>
     <a href="https://chi.contact" target="_blank">For Humans →</a>
     <a href="https://github.com/maco144/ContactHI" target="_blank">GitHub →</a>
   </div>
+  <div class="links">
+    <a href="/privacy">Privacy</a>
+    <a href="/terms">Terms of use</a>
+  </div>
 </div>
 </body>
 </html>`;
 
-// Only the style above may apply: no script, no outside font or image.
-const CSP =
-  `default-src 'none'; style-src 'sha256-${createHash('sha256').update(STYLE).digest('base64')}'; ` +
-  "base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
-
-export function rootPage(_req: Request, res: Response): void {
-  res.set('Content-Security-Policy', CSP).type('html').send(PAGE);
-}
+export const rootPage = staticPage(STYLE, PAGE);

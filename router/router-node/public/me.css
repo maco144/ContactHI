@@ -32,3 +32,4 @@ li.read{border-style:dashed}
 /* Shown only if the script never removes it; the delay covers a slow download. */
 #not-started{animation:show 0s 3s both}
 @keyframes show{from{visibility:hidden}to{visibility:visible}}
+a{color:var(--link)}
