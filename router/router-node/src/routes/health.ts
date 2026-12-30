@@ -16,7 +16,8 @@ const startedAt = Date.now();
 healthRouter.get('/', (_req: Request, res: Response) => {
   const uptimeSeconds = Math.floor((Date.now() - startedAt) / 1000);
 
-  const channels: string[] = ['agent-inbox'];
+  // A webhook needs no setting here, only a webhook_url in the recipient's record.
+  const channels: string[] = ['agent-inbox', 'webhook'];
   if (config.fcm_key) channels.push('push');
   if (config.twilio_sid && config.twilio_token) channels.push('sms');
   if (config.smtp_host && config.smtp_user) channels.push('email');

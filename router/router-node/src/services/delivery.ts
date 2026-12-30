@@ -252,14 +252,19 @@ function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
  * Every failure before an answer reads `WEBHOOK_FAILED` for the sender, so the answer does not
  * show what the name resolved to or tell an internal host from an unreachable one. The reason
  * goes to the log.
+ *
+ * `signed` is the envelope exactly as the sender signed it, `recipient_did` as the sender wrote
+ * it. The body carries it whole in `envelope`, so the receiver can check the sender's signature
+ * and that the message is for it (spec §8.7, `verifyWebhook` in the SDK). The other fields are
+ * the ones bodies had before, copied from it; they are not signed on their own.
  */
 export async function deliverWebhook(
   webhookUrl: string,
-  message: ChiEnvelope,
+  signed: ChiEnvelope,
   net: WebhookNet = systemNet
 ): Promise<DeliveryResult> {
   const failed = (reason: string): DeliveryResult => {
-    console.warn(`[delivery] message_id=${message.message_id} webhook refused or failed: ${reason}`);
+    console.warn(`[delivery] message_id=${signed.message_id} webhook refused or failed: ${reason}`);
     return { success: false, channel: 'webhook', error: 'WEBHOOK_FAILED' };
   };
   const signal = AbortSignal.timeout(net.timeout_ms ?? WEBHOOK_TIMEOUT_MS);
@@ -277,13 +282,14 @@ export async function deliverWebhook(
 
     const body = JSON.stringify({
       chi_version: '1.0',
-      message_id: message.message_id,
-      sender_did: message.sender_did,
-      sender_type: message.sender_type,
-      intent: message.intent,
-      payload_type: message.payload_type,
-      payload: message.payload,
-      created_at: message.created_at,
+      message_id: signed.message_id,
+      sender_did: signed.sender_did,
+      sender_type: signed.sender_type,
+      intent: signed.intent,
+      payload_type: signed.payload_type,
+      payload: signed.payload,
+      created_at: signed.created_at,
+      envelope: signed,
     });
     const status = await new Promise<number>((resolve, reject) => {
       const req = request({
@@ -294,7 +300,7 @@ export async function deliverWebhook(
         headers: {
           'Content-Type': 'application/json',
           'Content-Length': Buffer.byteLength(body),
-          'X-Chi-Message-ID': message.message_id,
+          'X-Chi-Message-ID': signed.message_id,
           'X-Chi-Version': '1.0',
         },
         // Connect to the checked addresses and nowhere else; the name stays for TLS and Host.
@@ -359,12 +365,14 @@ export interface ChannelEndpoints {
  *
  * @param channels   Ordered list of channels to try
  * @param endpoints  Where to reach the recipient on those channels
- * @param message    The CHI envelope to deliver
+ * @param message    The CHI envelope to deliver, `recipient_did` canonical
+ * @param signed     The same envelope as the sender signed it, for the webhook
  */
 export async function deliver(
   channels: Channel[],
   endpoints: ChannelEndpoints,
-  message: ChiEnvelope
+  message: ChiEnvelope,
+  signed: ChiEnvelope
 ): Promise<DeliveryResult> {
   let lastResult: DeliveryResult = {
     success: false,
@@ -412,7 +420,7 @@ export async function deliver(
           result = { success: false, channel: 'webhook', error: 'NO_WEBHOOK_URL' };
           break;
         }
-        result = await deliverWebhook(webhookUrl, message);
+        result = await deliverWebhook(webhookUrl, signed);
         break;
       }
 

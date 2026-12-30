@@ -99,6 +99,9 @@ npm test               # jest
   once, refuses it if any address is not public (`isPublicAddress()`), connects to that checked
   address with TLS still checking the name, follows no redirect and never reads the answer's body.
   Every failure before an answer is `WEBHOOK_FAILED` to the sender; the reason is only logged
+- The webhook body keeps its old flat fields and adds `envelope`, the envelope exactly as the sender
+  signed it (`recipient_did` as written), so `deliver()` gets both. Receivers check it with the SDK's
+  `verifyWebhook` (signature, recipient, age); there is no shared secret (spec §8.7)
 
 ### Delivery receipts (services/receipt.ts, sdk/src/receipt.ts)
 - A delivered `/v1/send` answer carries a `receipt` signed with `ROUTER_RECEIPT_KEY`: envelope hash,
@@ -369,7 +372,7 @@ The form on chi.contact posts to `/api/contact`, which the web server passes to 
 
 ## Testing Philosophy
 
-- SDK tests live in `sdk/tests/` and use Jest + ts-jest (115 tests)
+- SDK tests live in `sdk/tests/` and use Jest + ts-jest (121 tests)
 - Module unit tests: `cargo test` in `router/spacetimedb-module` (7 tests: expiry, repair, deletion, 90-day deletion, month)
 - Contract tests live in `contracts/src/tests.rs`, run with `cargo test` (31 tests)
 - ⚠️ **`cargo test` on zero tests prints `test result: ok`.** The contract had no
@@ -390,12 +393,14 @@ The form on chi.contact posts to `/api/contact`, which the web server passes to 
   `cache.test.ts` checks that `TtlCache` stays at its cap;
   `nullcone.test.ts` checks how long and how many threat-feed answers are remembered;
   `inbox.test.ts` checks who may read an inbox, also through the SDK;
-  `webhook.test.ts` checks which webhook addresses are refused (TLS fixture in `tests/fixtures/`);
+  `webhook.test.ts` checks which webhook addresses are refused and that the SDK's `verifyWebhook` accepts a real delivery (TLS fixture in `tests/fixtures/`);
   `receipt.test.ts` checks delivery receipts with the SDK's `verifyReceipt`;
   `me.test.ts` runs the `/me` page's own `public/chi.js`: key, rule, message, read;
   `mePage.test.ts` runs `/me` in headless Chromium at 390 px (`tests/browser.ts`, DevTools protocol, no package;
   `CHROME`, else a Playwright cache in `~/.cache/ms-playwright`, else `google-chrome`, `google-chrome-stable`,
   `chromium` or `chromium-browser` on `PATH` or in `/usr/bin`, else it fails);
   `findChrome.test.ts` checks that lookup order with fake paths;
-  `retention.test.ts` checks that the sweep deletes old messages with the 90-day constant
+  `retention.test.ts` checks that the sweep deletes old messages with the 90-day constant;
+  `packedSdk.test.ts` packs the SDK, installs the tarball offline in an empty folder and runs the
+  README quick start from ESM, CommonJS and TypeScript (release steps: `sdk/RELEASING.md`)
 - All SDK tests mock the router's HTTP answers

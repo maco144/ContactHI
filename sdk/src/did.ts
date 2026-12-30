@@ -76,3 +76,12 @@ export function addressFromDID(did: string): string {
   }
   return did
 }
+
+/** The public key in a recipient DID, however the sender wrote it (`did:chi:X`, `did:cosmos:<chain>:X`, `X#AA` with an entity type of spec §4.3). */
+const RECIPIENT_KEY = /^(?:did:chi:|did:cosmos:[^:#]+:)?([0-9a-f]{64})(?:#(?:CA|LM|GN|AA|RB|DR|VH|US|CP|HS))?$/
+
+/** `did:chi:<key>` for any spelling of a recipient that holds a key, else null. Routers use the same form. */
+export function canonicalRecipient(did: string): string | null {
+  const key = typeof did === 'string' ? RECIPIENT_KEY.exec(did)?.[1] : undefined
+  return key ? `${DID_PREFIX}${key}` : null
+}

@@ -405,7 +405,7 @@ Node health check and capability advertisement. Used by the router federation fo
     "url": "https://nullcone.example.com"
   },
   "capabilities": {
-    "channels": ["agent-inbox", "push", "sms"],
+    "channels": ["agent-inbox", "webhook", "push", "sms"],
     "max_ttl_seconds": 604800,
     "max_payload_bytes": 1048576,
     "rate_limit": "200/min"
@@ -426,6 +426,14 @@ The rule that allows a message lists its channels. The router tries them in that
 | `sms` | Twilio SMS. Fallback for non-app users. | Twilio env vars + phone in prefs |
 | `email` | SMTP email. Lowest-priority fallback. | SMTP env vars + email in prefs |
 | `webhook` | HTTP POST to a URL. Used for service/agent recipients. | Webhook URL in prefs |
+
+`capabilities.channels` in `/v1/health` lists `agent-inbox` and `webhook` always, and `push`, `sms` or `email` when their settings are there.
+
+### Webhook
+
+The router POSTs JSON to the record's `webhook_url`: `chi_version`, `message_id`, `sender_did`, `sender_type`, `intent`, `payload_type`, `payload`, `created_at`, and `envelope`, the whole envelope exactly as the sender signed it. Headers: `X-Chi-Message-ID`, `X-Chi-Version`. There is no shared secret; the receiver checks `envelope` with the SDK's `verifyWebhook` (sender's signature, its own recipient DID, age) and trusts only what that returns, not the copied fields (spec §8.7). `payload` is in the body twice, so it can be up to about 2 MB. A valid sender signature does not show that a router delivered the message: a sender that knows the URL can post to it directly.
+
+Only `https://` to a name whose every address is public. The name is resolved once and the router connects to the checked address, TLS checked against the name. No redirect is followed, the answer's body is not read, and after 10 seconds, DNS included, the channel has failed. Any failure before an answer is `WEBHOOK_FAILED` to the sender; the reason is only logged.
 
 ## Federation
 

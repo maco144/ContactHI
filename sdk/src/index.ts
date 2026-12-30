@@ -44,12 +44,16 @@ export {
 // Delivery receipts
 export { verifyReceipt } from './receipt'
 
+// Receiving a webhook delivery
+export { verifyWebhook } from './webhook'
+
 // DID utilities
 export {
   createDID,
   parseDID,
   isValidDID,
   addressFromDID,
+  canonicalRecipient,
 } from './did'
 
 // Error classes
