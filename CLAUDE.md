@@ -384,7 +384,7 @@ The form on chi.contact posts to `/api/contact`, which the web server passes to 
 - `scripts/test-spacetime.sh` runs the module and the router against a throwaway local
   engine: caller checks on every reducer and procedure, table access, send → status → inbox. Run it when you
   change either side; a new reducer or procedure must be added to its `CALLS` or `PROCEDURES` list or it fails
-- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 123 tests; `tsconfig.test.json` type-checks `src/` and `tests/` first):
+- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 127 tests; `tsconfig.test.json` type-checks `src/` and `tests/` first):
   `consent.test.ts` runs a real router process against a fake SpacetimeDB (`fakeSpacetime.ts`);
   `preferences.test.ts` checks registration and the meaning of every rule;
   `send.test.ts` checks sender signatures on `/v1/send` with envelopes from the SDK;
@@ -398,5 +398,7 @@ The form on chi.contact posts to `/api/contact`, which the web server passes to 
   `mePage.test.ts` runs `/me` in headless Chromium at 390 px (`tests/browser.ts`, DevTools protocol, no package;
   `CHROME`, else a Playwright cache in `~/.cache/ms-playwright`, else `google-chrome`, `google-chrome-stable`,
   `chromium` or `chromium-browser` on `PATH` or in `/usr/bin`, else it fails);
-  `findChrome.test.ts` checks that lookup order with fake paths
+  `findChrome.test.ts` checks that lookup order with fake paths;
+  `packedSdk.test.ts` packs the SDK, installs the tarball offline in an empty folder and runs the
+  README quick start from ESM, CommonJS and TypeScript (release steps: `sdk/RELEASING.md`)
 - All SDK tests mock the router's HTTP answers
