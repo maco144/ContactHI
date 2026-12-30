@@ -474,3 +474,33 @@ test('the /me page is off by default: it and its files are 404; ME_PAGE=on serve
   assert.equal(page.headers.get('x-robots-tag'), 'noindex');
   assert.equal((await fetch(`${on}/me/me.js`)).headers.get('x-robots-tag'), 'noindex');
 });
+
+test('every answer carries the security headers and no X-Powered-By; / and /me set their own CSP', async () => {
+  const on = await startRouter({ ME_PAGE: 'on' });
+  const answers = {
+    root: await fetch(`${on}/`),
+    health: await fetch(`${on}/v1/health`),
+    notFound: await fetch(`${on}/nothing-here`),
+    badJson: await fetch(`${on}/v1/send`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{' }),
+    me: await fetch(`${on}/me`),
+  };
+  for (const [name, res] of Object.entries(answers)) {
+    assert.equal(res.headers.get('x-powered-by'), null, name);
+    assert.equal(res.headers.get('strict-transport-security'), 'max-age=31536000', name);
+    assert.equal(res.headers.get('x-content-type-options'), 'nosniff', name);
+    assert.match(res.headers.get('content-security-policy')!, /^default-src 'none';.*frame-ancestors 'none'/, name);
+  }
+  assert.equal(answers.badJson.status, 400);
+  assert.equal(answers.notFound.status, 404);
+  assert.match(answers.me.headers.get('content-security-policy')!, /script-src 'self';/);
+
+  // The root page: its one style block is allowed by hash, nothing else; no claim of a status.
+  const csp = answers.root.headers.get('content-security-policy')!;
+  const page = await answers.root.text();
+  const style = page.match(/<style>([\s\S]*?)<\/style>/)![1];
+  const { createHash } = await import('node:crypto');
+  assert.match(csp, new RegExp(`style-src 'sha256-${createHash('sha256').update(style).digest('base64').replace(/[+/]/g, '\\$&')}';`));
+  assert.doesNotMatch(csp, /script-src|unsafe/);
+  assert.doesNotMatch(page, /<script|style="|operational|fonts\.googleapis/);
+  assert.match(page, /not ready yet/);
+});

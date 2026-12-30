@@ -203,7 +203,7 @@ Router node environment variables:
 
 ```bash
 # SDK
-cd sdk && npm install && npm test && npm run lint
+cd sdk && npm install && npm test
 
 # Contract
 cd contracts && cargo test
