@@ -1,8 +1,7 @@
-import { createHash } from 'crypto';
-import { Request, Response } from 'express';
+import { staticPage } from './staticPage';
 
 /** GET /: what this node is, and where people and developers go next. */
-const STYLE = `*{box-sizing:border-box;margin:0;padding:0}
+export const STYLE = `*{box-sizing:border-box;margin:0;padding:0}
 body{background:#0a0a0a;color:#e0e0e0;font-family:'JetBrains Mono',ui-monospace,monospace;font-size:14px;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:2rem 16px}
 .box{border:1px solid #222;padding:2.5rem 2rem;max-width:520px;width:100%}
 .label{color:#606060;font-size:.7rem;letter-spacing:.1em;margin-bottom:1.5rem}
@@ -40,16 +39,11 @@ const PAGE = `<!DOCTYPE html>
     <a href="https://chi.codes" target="_blank">Developer Docs →</a>
     <a href="https://chi.contact" target="_blank">For Humans →</a>
     <a href="https://github.com/maco144/ContactHI" target="_blank">GitHub →</a>
+    <a href="/privacy">Privacy</a>
+    <a href="/terms">Terms of use</a>
   </div>
 </div>
 </body>
 </html>`;
 
-// Only the style above may apply: no script, no outside font or image.
-const CSP =
-  `default-src 'none'; style-src 'sha256-${createHash('sha256').update(STYLE).digest('base64')}'; ` +
-  "base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
-
-export function rootPage(_req: Request, res: Response): void {
-  res.set('Content-Security-Policy', CSP).type('html').send(PAGE);
-}
+export const rootPage = staticPage(STYLE, PAGE);

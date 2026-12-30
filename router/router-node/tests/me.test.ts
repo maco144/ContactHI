@@ -60,7 +60,9 @@ test('the page names this router, runs only its own script, and does not serve i
   const page = await fetch(`${url}/me`);
   assert.equal(page.status, 200);
   assert.match(page.headers.get('content-security-policy')!, /script-src 'self';/);
-  assert.match(await page.text(), /<meta name="chi-router" content="https:\/\/router\.example\/&quot;&lt;x&gt;"\/>/);
+  const html = await page.text();
+  assert.match(html, /<meta name="chi-router" content="https:\/\/router\.example\/&quot;&lt;x&gt;"\/>/);
+  assert.match(html, /href="\/privacy"[\s\S]*href="\/terms"/);
   for (const asset of ['chi.js', 'me.js', 'me.css']) assert.equal((await fetch(`${url}/me/${asset}`)).status, 200, asset);
   assert.equal((await fetch(`${url}/me/me.html`)).status, 404);
   assert.equal(page.headers.get('x-robots-tag'), 'noindex');
