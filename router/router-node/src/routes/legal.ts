@@ -3,8 +3,8 @@ import { staticPage } from './staticPage';
 
 /**
  * GET /privacy and GET /terms: plain pages in the style of the front page.
- * Every statement here must follow from the code or the docs of this repo; a
- * `<mark>` is a point the operator still has to fill in.
+ * Every statement here must follow from the code or the docs of this repo, or
+ * from what the operator states about the server (logs, backups, web server).
  */
 // The front page's style, then what a long page of text needs on top of it.
 const STYLE = `${ROOT_STYLE}
@@ -14,8 +14,7 @@ h2{color:#e0e0e0;font-size:.95rem;margin:1.8rem 0 .5rem;padding-top:1.2rem;borde
 .sub{margin-bottom:1rem}
 p,li{font-size:.85rem;margin-bottom:.6rem;overflow-wrap:anywhere}
 ul{padding-left:1.2rem}
-b,code{color:#00ff41;font-weight:normal}
-mark{background:transparent;color:#ffb000;border:1px dashed #ffb000;padding:0 .25rem}`;
+b,code{color:#00ff41;font-weight:normal}`;
 
 const OPERATOR = 'Rising Sun, 95 W. Court St, Doylestown, PA 18901';
 
@@ -42,7 +41,7 @@ ${body}
 </html>`;
 }
 
-const PRIVACY = page('Privacy', 'PRIVACY · DRAFT', `
+const PRIVACY = page('Privacy', 'PRIVACY', `
   <h1>Privacy</h1>
   <p class="sub">What the router at chi.delivery keeps, why, who can read it, how long, and how to delete it.</p>
 
@@ -72,13 +71,13 @@ const PRIVACY = page('Privacy', 'PRIVACY · DRAFT', `
 
   <h2>How long</h2>
   <ul>
-    <li><b>Message text and the message record:</b> today the router deletes nothing by itself after a time; it stays until you delete it. <mark>OPEN: how long message text is kept.</mark></li>
+    <li><b>Message text and the message record:</b> deleted 90 days after delivery, or 90 days after the router accepted the message if it was never delivered, whether you read it or not. You can delete it earlier.</li>
     <li><b>Delivery status:</b> it stays, also after a message is deleted.</li>
     <li><b>Your rules:</b> until you replace them with newer signed rules or delete your address.</li>
     <li><b>Used request signatures:</b> about one hour.</li>
     <li><b>Monthly counts per sender and deleted addresses:</b> they stay.</li>
-    <li><b>Logs:</b> <mark>OPEN: how long logs are kept.</mark></li>
-    <li><b>Backups:</b> <mark>OPEN: whether backups are made and how long they are kept.</mark></li>
+    <li><b>Logs:</b> 30 days.</li>
+    <li><b>Backups:</b> the router's database is backed up every night, encrypted, and copied to another place. Each backup is kept 30 days, so what you delete can stay in a backup for up to 30 days more.</li>
   </ul>
 
   <h2>How to delete it</h2>
@@ -90,20 +89,20 @@ const PRIVACY = page('Privacy', 'PRIVACY · DRAFT', `
   </ul>
 
   <h2>Your IP address</h2>
-  <p>The router counts requests per IP address, at most 200 a minute, to slow down abuse. It holds that count only in memory and forgets it within minutes. It does not write the IP address you connect from to the database or to its logs. <mark>OPEN: whether the web server in front of the router logs IP addresses, and for how long.</mark></p>
+  <p>The router counts requests per IP address, at most 200 a minute, to slow down abuse. It holds that count only in memory and forgets it within minutes. It does not write the IP address you connect from to the database or to its logs. The web server in front of the router does not log IP addresses either: it deletes the client IP from its logs.</p>
 
   <h2>Logs</h2>
   <p>For each message the router logs its ID, the sender's address, the recipient's address and the intent, and whether it was refused, delivered or failed, and why. It does not log the text of a message.</p>
 
   <h2>Threat feed</h2>
-  <p>Before it keeps a message that your rules allow, the router asks a threat feed whether the sender is a known source of abuse <mark>OPEN: that this is nullcone.ai on chi.delivery</mark>. It sends only the sender's address, plus the name of the router software and of this router. It does not send your address, the message or anyone's IP address. The answer is remembered in memory for at most 5 minutes. If the feed cannot be reached, the message goes on.</p>
+  <p>Before it keeps a message that your rules allow, the router asks a threat feed (nullcone.ai) whether the sender is a known source of abuse. It sends only the sender's address, plus the name of the router software and of this router. It does not send your address, the message or anyone's IP address. The answer is remembered in memory for at most 5 minutes. If the feed cannot be reached, the message goes on.</p>
 
   <h2>Webhooks</h2>
   <p>If your rules name a webhook address, the router sends the whole message there: the sender's address and stated type, the intent, the text and data, and the message exactly as the sender signed it. You chose that address; what happens to the message there is up to whoever runs it. The router connects only to public internet addresses, follows no redirect and does not read the reply. If delivery fails, the reason is logged, and it can include the address of the webhook's server.</p>
   <p>The router has code for push, SMS and e-mail, but your rules cannot hold a phone number, e-mail address or push token, so it does not use them.</p>
 `);
 
-const TERMS = page('Terms of use', 'TERMS OF USE · DRAFT', `
+const TERMS = page('Terms of use', 'TERMS OF USE', `
   <h1>Terms of use</h1>
   <p class="sub">The rules for using the router at chi.delivery, run by ${OPERATOR}.</p>
 
