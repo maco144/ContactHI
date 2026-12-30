@@ -270,8 +270,12 @@ check "an inbox entry without a message goes" "0 0" "$(rows agent_inbox p100) $(
 check "its ack stays as it was"  "failed CHANNEL_UNAVAILABLE" "$(ack o-90 | jq -r '"\(.status) \(.error)"')"
 check "its id stays used"        530 "$(post "$ROUTER" call/submit_message '["o-90","did:old","AA","did:b","inform.x",1,300,"text/plain",1,99999999999999,"n",""]')"
 check "also through the router"  "409 DUPLICATE_MESSAGE" "$(send o-90) $(jq -r .error "$TMP/sent")"
-sleep 0.01
-check "a 1 ms keep, as if 90 days after delivery passed" 200 "$(post "$ROUTER" call/delete_old_messages "[1]")"
+check "a 1 ms keep is held to 90 days" 200 "$(post "$ROUTER" call/delete_old_messages "[1]")"
+check "89 days and delivered now: both stay" "1 1 1 1" "$(rows messages o-del) $(rows agent_inbox o-del) $(rows messages o-89) $(rows agent_inbox o-89)"
+# The owner moves o-del's delivery and o-89's acceptance 90 days back, as if the time passed.
+check "the owner backdates o-del"  200 "$(post "$OWNER" sql "UPDATE acks SET delivered_at = $((NOW - KEEP - 1000)) WHERE message_id = 'o-del'")"
+check "the owner backdates o-89"   200 "$(post "$OWNER" sql "UPDATE messages SET created_at = $((NOW - KEEP - 1000)) WHERE message_id = 'o-89'")"
+check "the next sweep"           200 "$(post "$ROUTER" call/delete_old_messages "[$KEEP]")"
 check "delivered and unread: gone" "0 0 0 0" "$(rows messages o-del) $(rows agent_inbox o-del) $(rows messages o-89) $(rows agent_inbox o-89)"
 check "its ack stays delivered"  "delivered agent-inbox" "$(ack o-del | jq -r '"\(.status) \(.channel_used)"')"
 check "the month's count stays"  "$MONTH" "$(month)"

@@ -369,7 +369,7 @@ A deleted message no longer counts toward the sender's rate limit for this recip
 
 ### Messages are kept 90 days
 
-A message is deleted 90 days after it was delivered, or 90 days after the router accepted it when it was never delivered: its inbox entry with the text (read or not), the router's record of it and its thread link. Its row in `acks` stays with the status it had, so `/v1/status` still answers and a repeated `message_id` is still `DUPLICATE_MESSAGE`; `sender_usage` stays, so a month's count does not change. The 90 days are `MESSAGE_KEEP_SECONDS` in `services/spacetime.ts`. A rate-limit window may not be longer (`period_seconds` at most 7776000): a longer one would count deleted messages, so a record with one is refused (400 `PREFERENCES_INVALID` when registering; a stored one refuses every sender until the recipient signs a new record).
+A message is deleted 90 days after it was delivered, or 90 days after the router accepted it when it was never delivered: its inbox entry with the text (read or not), the router's record of it and its thread link. Its row in `acks` stays with the status it had, so `/v1/status` still answers and a repeated `message_id` is still `DUPLICATE_MESSAGE`; `sender_usage` stays, so a month's count does not change. The 90 days are `MESSAGE_KEEP_SECONDS` in `services/spacetime.ts`; the module also holds every call to at least 90 days (`MIN_KEEP_MS` in `lib.rs`), so no caller can make a message go sooner. A rate-limit window may not be longer (`period_seconds` at most 7776000): a longer one would count deleted messages, so a record with one is refused (400 `PREFERENCES_INVALID` when registering; a stored one refuses every sender until the recipient signs a new record).
 
 Each router's regular sweep (every 5 minutes) calls `delete_old_messages`, which takes the oldest messages through an index on their acceptance time, deletes at most 500 per run, and as many inbox entries that have no message row. It reads at most 5000 rows of each index per run and passes over rows not due yet (delivered later than accepted, or still pending), so those do not hold back the ones behind them. It never reads the whole table, and after missed runs it catches up 500 per run.
 
@@ -496,7 +496,7 @@ The way back is the old router on the new module: it works as before, and the mo
 
 The way back is the old router on the new module: it works as before, but its `expire_messages` call runs the new module, so delivered acks stay delivered. The repaired rows stay repaired. The old module cannot be published over the new one (removing a table is not a migration `spacetime publish` makes); never pass `--delete-data`.
 
-**Deploying the module with the 90-day deletion.** Module first, then the router:
+**Deploying the module with the 90-day deletion.** Module first, then the router. When the module with deletion and the expiry fix (above) is not published yet either, one publish brings both: do step 1 here, publish once, then deploy the router, and check both sections' results.
 
 1. Before, count what the first runs will delete, as the owner. `CUTOFF` is now minus 90 days in Unix milliseconds, `$(( $(date +%s%3N) - 7776000000 ))`:
    `spacetime sql --server local contacthi "SELECT COUNT(*) AS n FROM messages WHERE created_at <= CUTOFF"` is at most the messages that go (one delivered later than 90 days ago stays), and

@@ -229,7 +229,7 @@ read; an old `did:chi:cosmos1…` recipient holds no Ed25519 key. `/v1/inbox/del
 registered, and `deleted_recipients` keeps its DID and time so `put_preferences` refuses any record not newer.
 Acks, `sender_usage` and messages the DID sent to others stay (README "POST /v1/inbox/delete").
 The sweep's `delete_old_messages` deletes each message (record, inbox entry, thread link) `MESSAGE_KEEP_SECONDS`
-(90 days) after delivery, or after acceptance if never delivered; the ack and `sender_usage` stay. At most 500 per run,
+(90 days) after delivery, or after acceptance if never delivered, never sooner whatever the caller passes (`MIN_KEEP_MS`); the ack and `sender_usage` stay. At most 500 per run,
 through indexes on `created_at`. A rate-limit `period_seconds` may not be longer (README "Messages are kept 90 days").
 
 Every answer carries HSTS, `nosniff` and a `default-src 'none'` CSP, and no `X-Powered-By`
@@ -373,7 +373,7 @@ The form on chi.contact posts to `/api/contact`, which the web server passes to 
 ## Testing Philosophy
 
 - SDK tests live in `sdk/tests/` and use Jest + ts-jest (121 tests)
-- Module unit tests: `cargo test` in `router/spacetimedb-module` (7 tests: expiry, repair, deletion, 90-day deletion, month)
+- Module unit tests: `cargo test` in `router/spacetimedb-module` (8 tests: expiry, repair, deletion, 90-day deletion and its floor, month)
 - Contract tests live in `contracts/src/tests.rs`, run with `cargo test` (31 tests)
 - ⚠️ **`cargo test` on zero tests prints `test result: ok`.** The contract had no
   tests at all until 2026-09-02 and reported success the whole time. Check the
@@ -385,7 +385,7 @@ The form on chi.contact posts to `/api/contact`, which the web server passes to 
 - `scripts/test-spacetime.sh` runs the module and the router against a throwaway local
   engine: caller checks on every reducer and procedure, table access, send → status → inbox. Run it when you
   change either side; a new reducer or procedure must be added to its `CALLS` or `PROCEDURES` list or it fails
-- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 126 tests; `tsconfig.test.json` type-checks `src/` and `tests/` first):
+- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 131 tests; `tsconfig.test.json` type-checks `src/` and `tests/` first):
   `consent.test.ts` runs a real router process against a fake SpacetimeDB (`fakeSpacetime.ts`);
   `preferences.test.ts` checks registration and the meaning of every rule;
   `send.test.ts` checks sender signatures on `/v1/send` with envelopes from the SDK;
