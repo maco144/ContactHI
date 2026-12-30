@@ -4,10 +4,6 @@ import { countMessagesInWindow } from './spacetime';
 export interface RateLimitVerdict {
   /** False when the sender has reached the declared ceiling. */
   allowed: boolean;
-  /** Sends still available in the current window; undefined when unlimited. */
-  remaining?: number;
-  /** The declared ceiling, when one applies. */
-  limit?: number;
 }
 
 /**
@@ -32,5 +28,5 @@ export async function checkPermissionWithRateLimit(
 
   const { count, period_seconds } = permission.rate_limit;
   const used = await countMessagesInWindow(sender_did, permission.recipient_did, period_seconds);
-  return { permission, rate: { allowed: used < count, remaining: Math.max(0, count - used), limit: count } };
+  return { permission, rate: { allowed: used < count } };
 }
