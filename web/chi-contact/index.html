@@ -50,6 +50,10 @@
     .waitlist-form button { background: var(--green); color: #000; border: none; font-family: inherit; font-size: 0.8rem; font-weight: 700; padding: 0.65rem 1.2rem; border-radius: 2px; cursor: pointer; white-space: nowrap; transition: opacity 0.15s; }
     .waitlist-form button:hover { opacity: 0.85; }
     .form-note { color: var(--muted); font-size: 0.72rem; text-align: center; }
+    .privacy { margin-top: 1.5rem; padding: 1rem; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); color: var(--muted); font-size: 0.75rem; }
+    .privacy h3 { color: var(--text); font-size: 0.8rem; margin: 0 0 0.5rem; }
+    .privacy p { margin: 0.35rem 0 0; }
+    .privacy b { color: var(--text); font-weight: 600; }
 
     /* PROBLEM SECTION */
     .section { max-width: 860px; margin: 0 auto; padding: 3rem 2rem; }
@@ -132,7 +136,7 @@
     <button type="submit">Get Early Access</button>
   </form>
   <p class="form-note" role="status"></p>
-  <p class="form-note">We keep your address to write to you about ContactHI, and for nothing else. Reply to any mail to have it deleted.<br/>
+  <p class="form-note">We keep your address only to write to you about ContactHI. <a href="#privacy" style="color:var(--green)">What we keep, and how to have it removed</a>.<br/>
     Developers can start now: <a href="https://chi.codes" style="color:var(--green)">chi.codes</a></p>
 </div>
 
@@ -222,7 +226,6 @@
   <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(200px,1fr)); gap:0.6rem; margin-bottom:2rem;">
     <div style="background:var(--surface); border:1px solid var(--border); padding:1rem; border-radius:4px; font-size:0.8rem; color:var(--muted);">✓ <span style="color:var(--text)">First preference profiles</span></div>
     <div style="background:var(--surface); border:1px solid var(--border); padding:1rem; border-radius:4px; font-size:0.8rem; color:var(--muted);">✓ <span style="color:var(--text)">Direct input</span> on the preference model</div>
-    <div style="background:var(--surface); border:1px solid var(--border); padding:1rem; border-radius:4px; font-size:0.8rem; color:var(--muted);">✓ <span style="color:var(--text)">Founding user status</span> — permanent in protocol history</div>
   </div>
   <form class="waitlist-form" style="margin:0" onsubmit="handleSubmit(event)">
     <input type="email" name="reach" placeholder="your@email.com" aria-label="Your email" autocomplete="email" maxlength="200" required />
@@ -230,6 +233,14 @@
     <button type="submit">Join Early Access</button>
   </form>
   <p class="form-note" style="text-align:left" role="status"></p>
+  <div class="privacy" id="privacy">
+    <h3>What we keep</h3>
+    <p><b>What:</b> the e-mail address you type, and the line “Early access to ContactHI, please.” that this form adds. [TO CONFIRM: what else the contact service saves, such as the time or your IP address.]</p>
+    <p><b>Why:</b> only to write to you about early access to ContactHI. We do not sell it, share it or use it for ads.</p>
+    <p><b>Who:</b> [NAME OF WHO KEEPS THE ADDRESS], [WHERE IT IS STORED].</p>
+    <p><b>How long:</b> until you ask us to remove it, and at most [RETENTION PERIOD].</p>
+    <p><b>Removal:</b> reply to any mail from us, or write to [CONTACT ADDRESS], and we delete your address.</p>
+  </div>
 </div>
 
 <footer>
