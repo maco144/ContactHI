@@ -3,6 +3,7 @@ import { request } from 'node:https';
 import { BlockList, isIP } from 'node:net';
 import { config } from '../config';
 import { ChiEnvelope } from '../middleware/validate';
+import type { Receipt } from './receipt';
 import { writeToAgentInbox } from './spacetime';
 
 export type Channel = 'push' | 'sms' | 'email' | 'webhook' | 'agent-inbox';
@@ -11,6 +12,8 @@ export interface DeliveryResult {
   success: boolean;
   channel: Channel;
   error?: string;
+  /** The receipt this channel delivered with, when it carried one (webhook). */
+  receipt?: Receipt;
 }
 
 // ---------------------------------------------------------------------------
@@ -257,11 +260,16 @@ function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
  * it. The body carries it whole in `envelope`, so the receiver can check the sender's signature
  * and that the message is for it (spec §8.7, `verifyWebhook` in the SDK). The other fields are
  * the ones bodies had before, copied from it; they are not signed on their own.
+ *
+ * `receipt`, when this router has a receipt key, is the delivery receipt for this message on
+ * this channel (spec §7.8). The body carries it, so the receiver can check that this router let
+ * the message through: a sender's signature alone does not show that.
  */
 export async function deliverWebhook(
   webhookUrl: string,
   signed: ChiEnvelope,
-  net: WebhookNet = systemNet
+  net: WebhookNet = systemNet,
+  receipt?: Receipt
 ): Promise<DeliveryResult> {
   const failed = (reason: string): DeliveryResult => {
     console.warn(`[delivery] message_id=${signed.message_id} webhook refused or failed: ${reason}`);
@@ -290,6 +298,7 @@ export async function deliverWebhook(
       payload: signed.payload,
       created_at: signed.created_at,
       envelope: signed,
+      ...(receipt && { receipt }),
     });
     const status = await new Promise<number>((resolve, reject) => {
       const req = request({
@@ -320,7 +329,7 @@ export async function deliverWebhook(
     if (status < 200 || status > 299) {
       return { success: false, channel: 'webhook', error: `WEBHOOK_HTTP_${status}` };
     }
-    return { success: true, channel: 'webhook' };
+    return { success: true, channel: 'webhook', ...(receipt && { receipt }) };
   } catch (err) {
     const code = (err as NodeJS.ErrnoException)?.code;
     return failed(typeof code === 'string' ? code : (err as Error)?.name ?? 'ERROR');
@@ -367,12 +376,14 @@ export interface ChannelEndpoints {
  * @param endpoints  Where to reach the recipient on those channels
  * @param message    The CHI envelope to deliver, `recipient_did` canonical
  * @param signed     The same envelope as the sender signed it, for the webhook
+ * @param receiptFor Makes the delivery receipt for a channel, for the webhook to carry
  */
 export async function deliver(
   channels: Channel[],
   endpoints: ChannelEndpoints,
   message: ChiEnvelope,
-  signed: ChiEnvelope
+  signed: ChiEnvelope,
+  receiptFor: (channel: Channel) => Receipt | undefined = () => undefined
 ): Promise<DeliveryResult> {
   let lastResult: DeliveryResult = {
     success: false,
@@ -420,7 +431,7 @@ export async function deliver(
           result = { success: false, channel: 'webhook', error: 'NO_WEBHOOK_URL' };
           break;
         }
-        result = await deliverWebhook(webhookUrl, signed);
+        result = await deliverWebhook(webhookUrl, signed, undefined, receiptFor('webhook'));
         break;
       }
 

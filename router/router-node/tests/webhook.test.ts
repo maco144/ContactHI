@@ -5,8 +5,12 @@ import { createServer, Server } from 'node:https';
 import path from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
 import type { ChiEnvelope } from '../src/middleware/validate';
+import './receiptKey'; // first: config reads ROUTER_RECEIPT_KEY when it loads
 import { deliverWebhook, isPublicAddress, WebhookNet } from '../src/services/delivery';
-import { createEnvelope, didFromPrivateKey, signEnvelope, verifyWebhook } from '../../../sdk/src';
+import type { PreferenceRecord } from '../src/services/preferences';
+import { issueReceipt } from '../src/services/receipt';
+import { createEnvelope, didFromPrivateKey, signEnvelope, signPreferences, verifyWebhook } from '../../../sdk/src';
+import { ROUTER_KEY } from './receiptKey';
 
 const fixture = (name: string) => readFileSync(path.join(__dirname, 'fixtures', name), 'utf8');
 const ca = fixture('webhook.test.crt');
@@ -141,4 +145,31 @@ test('a real delivery carries the envelope as signed, and the SDK accepts it at 
   assert.deepEqual(await verifyWebhook(seen[0].body, { recipient_did }), signed);
   assert.deepEqual(await verifyWebhook(body, { recipient_did }), signed);
   assert.equal(await verifyWebhook(body, { recipient_did: await didFromPrivateKey('d'.repeat(64)) }), null);
+});
+
+test('with a receipt key, the body carries the router\'s receipt, and a receiver that expects one checks it', async () => {
+  const sender_key = 'a'.repeat(64); // test keys, used nowhere else
+  const router_did = await didFromPrivateKey(ROUTER_KEY);
+  const record = await signPreferences({ rules: [], default_policy: 'allow' }, 'c'.repeat(64));
+  const recipient_did = record.recipient_did;
+  const signed = await signEnvelope(createEnvelope({
+    sender_did: await didFromPrivateKey(sender_key), sender_type: 'AA', recipient_did, intent: 'inform.test', content: 'hi',
+  }), sender_key);
+  const receipt = issueReceipt(signed, { record: record as PreferenceRecord }, 'webhook');
+  assert.ok(receipt);
+
+  const result = await deliverWebhook(hook(), signed as ChiEnvelope, net(['127.0.0.1']), receipt);
+  assert.deepEqual(result, { success: true, channel: 'webhook', receipt }, 'the sender gets the same receipt');
+  const body = JSON.parse(seen[0].body);
+  assert.deepEqual(body.receipt, receipt);
+  assert.deepEqual(body.envelope, signed, 'the other fields stay as they were');
+  assert.equal(body.payload, signed.payload);
+  assert.deepEqual(await verifyWebhook(seen[0].body, { recipient_did, router_did }), signed);
+
+  // The same envelope posted straight to the URL, by a sender the rules block, has no receipt.
+  const { receipt: _, ...direct } = body;
+  assert.equal(await verifyWebhook(direct, { recipient_did, router_did }), null);
+  assert.deepEqual(await verifyWebhook(direct, { recipient_did }), signed, 'a receiver that expects none still accepts it');
+  // Another router's receipt is refused.
+  assert.equal(await verifyWebhook(body, { recipient_did, router_did: await didFromPrivateKey('e'.repeat(64)) }), null);
 });
