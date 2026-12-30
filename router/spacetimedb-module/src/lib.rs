@@ -80,7 +80,16 @@ pub struct MessageThread {
 }
 
 /// Delivery acknowledgement — one row per message, updated as it progresses.
-#[spacetimedb::table(name = "acks", accessor = acks, public)]
+///
+/// It stays when the recipient deletes the message: it holds no address and no
+/// content, it is what the sender polls, and it keeps the message_id used.
+#[derive(Clone)]
+#[spacetimedb::table(
+    name = "acks",
+    accessor = acks,
+    public,
+    index(accessor = by_status, btree(columns = [status]))
+)]
 pub struct Ack {
     #[primary_key]
     pub message_id: String,
@@ -108,6 +117,17 @@ pub struct Preferences {
     pub record_json: String,
     /// The record's own `created_at`, Unix timestamp in milliseconds
     pub created_at: u64,
+}
+
+/// Addresses whose owner deleted everything. Only the DID and a time stay, so
+/// that a preference record signed before the deletion cannot bring it back:
+/// `put_preferences` takes only a record with a newer `created_at`.
+#[spacetimedb::table(name = "deleted_recipients", accessor = deleted_recipients)]
+pub struct DeletedRecipient {
+    #[primary_key]
+    pub recipient_did: String,
+    /// Unix timestamp in milliseconds; see `delete_recipient`
+    pub deleted_at: u64,
 }
 
 /// Not used: routers read `preferences` on every decision and cache nothing.
@@ -327,8 +347,11 @@ pub fn submit_message(
         return Err("message has already expired".to_string());
     }
 
-    // The first message keeps its record and its status.
-    if ctx.db.messages().message_id().find(&message_id).is_some() {
+    // The first message keeps its record and its status. Its ack stays when the
+    // recipient deletes the message, so the message_id stays used.
+    if ctx.db.messages().message_id().find(&message_id).is_some()
+        || ctx.db.acks().message_id().find(&message_id).is_some()
+    {
         log::info!(
             "submit_message: duplicate message_id {}, refused",
             message_id
@@ -597,29 +620,43 @@ pub fn write_agent_inbox(
     Ok(())
 }
 
-/// Called periodically (e.g. by a scheduled reducer or external cron) to expire
-/// messages whose TTL has elapsed.  Marks their acks as "expired" and cleans
-/// stale preference-cache entries.
+/// Only a message that was never delivered can expire (spec §7.4): an ack
+/// that is `delivered`, `read`, `responded` or `failed` keeps its status.
+fn expires(status: &str, expires_at: Option<u64>, now: u64) -> bool {
+    // A pending message cannot be deleted, so it always has a row.
+    status == "pending" && expires_at.map_or(false, |at| at < now)
+}
+
+/// The ack before `expire_messages` wrongly turned it from `delivered` into
+/// `expired`, or `None` when it was not one of those.
+fn repaired(ack: &Ack) -> Option<Ack> {
+    if ack.status != "expired" || ack.delivered_at.is_none() {
+        return None;
+    }
+    Some(Ack { status: "delivered".to_string(), error_code: None, ..ack.clone() })
+}
+
+/// Called periodically by every router to expire pending messages whose TTL
+/// has elapsed. Marks their acks `expired`, and cleans stale preference-cache
+/// entries, used request signatures and router nodes.
 #[spacetimedb::reducer]
 pub fn expire_messages(ctx: &ReducerContext) -> Result<(), String> {
     require_router(ctx)?;
     let ts = now_ms(ctx);
     let mut expired_count: u32 = 0;
 
-    // Expire messages whose expires_at has passed and whose ack is still pending/delivered.
-    for message in ctx.db.messages().iter() {
-        if message.expires_at < ts {
-            if let Some(ack) = ctx.db.acks().message_id().find(&message.message_id) {
-                if ack.status == "pending" || ack.status == "delivered" {
-                    ctx.db.acks().message_id().update(Ack {
-                        status: "expired".to_string(),
-                        error_code: Some("TTL_ELAPSED".to_string()),
-                        updated_at: ts,
-                        ..ack
-                    });
-                    expired_count += 1;
-                }
-            }
+    // Only pending acks can still expire, and the index finds just those.
+    let pending: Vec<Ack> = ctx.db.acks().by_status().filter("pending").collect();
+    for ack in pending {
+        let expires_at = ctx.db.messages().message_id().find(&ack.message_id).map(|m| m.expires_at);
+        if expires(&ack.status, expires_at, ts) {
+            ctx.db.acks().message_id().update(Ack {
+                status: "expired".to_string(),
+                error_code: Some("TTL_ELAPSED".to_string()),
+                updated_at: ts,
+                ..ack
+            });
+            expired_count += 1;
         }
     }
 
@@ -668,6 +705,23 @@ pub fn expire_messages(ctx: &ReducerContext) -> Result<(), String> {
         evicted_prefs,
         evicted_nodes
     );
+    Ok(())
+}
+
+/// One-time repair: until 2026-12, `expire_messages` also turned `delivered`
+/// acks into `expired` once their TTL had passed. Every ack that is `expired`
+/// but has a `delivered_at` was delivered, so it goes back to `delivered`.
+/// Running it again changes nothing; it reads only the `expired` acks.
+#[spacetimedb::reducer]
+pub fn repair_delivered_acks(ctx: &ReducerContext) -> Result<(), String> {
+    require_router(ctx)?;
+    let ts = now_ms(ctx);
+    let wrong: Vec<Ack> = ctx.db.acks().by_status().filter("expired").filter_map(|a| repaired(&a)).collect();
+    let count = wrong.len();
+    for ack in wrong {
+        ctx.db.acks().message_id().update(Ack { updated_at: ts, ..ack });
+    }
+    log::info!("repair_delivered_acks: {} acks back to delivered", count);
     Ok(())
 }
 
@@ -725,6 +779,9 @@ pub fn put_preferences(
         };
         match stored.find(&recipient_did) {
             Some(old) if old.created_at >= created_at => return Ok(false),
+            _ if !newer_than_deletion(tx.db.deleted_recipients().recipient_did().find(&recipient_did), created_at) => {
+                return Ok(false)
+            }
             Some(_) => stored.update(row),
             None => tx.db.preferences().insert(row),
         };
@@ -818,9 +875,125 @@ pub fn mark_inbox_read(
     })
 }
 
+/// A record may follow a deletion only when it was made after it.
+fn newer_than_deletion(deleted: Option<DeletedRecipient>, created_at: u64) -> bool {
+    deleted.map_or(true, |d| created_at > d.deleted_at)
+}
+
+/// Delete one message to `recipient_did`: its record, inbox entry and thread
+/// link. The ack stays (see `Ack`). `false` means it has no such message, or
+/// one still being delivered: its ack is `pending`. Deleting that one would let
+/// the delivery land in the inbox again, and `update_ack` count no delivery.
+fn delete_one(tx: &ReducerContext, recipient_did: &str, message_id: &String) -> bool {
+    if tx.db.acks().message_id().find(message_id).map_or(false, |a| a.status == "pending") {
+        return false;
+    }
+    let message = tx.db.messages().message_id().find(message_id).filter(|m| m.recipient_did == recipient_did);
+    let entry = tx.db.agent_inbox().message_id().find(message_id).filter(|e| e.recipient_did == recipient_did);
+    if message.is_none() && entry.is_none() {
+        return false;
+    }
+    tx.db.messages().message_id().delete(message_id);
+    tx.db.agent_inbox().message_id().delete(message_id);
+    tx.db.message_threads().message_id().delete(message_id);
+    true
+}
+
+/// A recipient deletes one of its messages; the router checked its signature.
+#[spacetimedb::procedure]
+pub fn delete_message(ctx: &mut ProcedureContext, recipient_did: String, message_id: String) -> Result<bool, String> {
+    ctx.try_with_tx(|tx| {
+        require_router(tx)?;
+        Ok(delete_one(tx, &recipient_did, &message_id))
+    })
+}
+
+/// A recipient deletes everything of its address: its preference record, so it
+/// refuses every sender as if it never registered, and every message to it with
+/// its inbox entry and thread link. Kept: the acks (see `Ack`), the sender's
+/// `sender_usage` (it counts what the sender sent, not to whom), messages this
+/// DID sent to others (they belong to those inboxes), a message still being
+/// delivered (see `delete_one`), and a `deleted_recipients` row. `requested_at`
+/// is the signed request's `created_at`. Returns the number of messages deleted.
+#[spacetimedb::procedure]
+pub fn delete_recipient(ctx: &mut ProcedureContext, recipient_did: String, requested_at: u64) -> Result<u64, String> {
+    ctx.try_with_tx(|tx| {
+        require_router(tx)?;
+        // By the recipient's clock, not this one: a record it signs after the
+        // request is newer than both, also when its clock is behind ours.
+        let stored = tx.db.preferences().recipient_did().find(&recipient_did).map(|p| p.created_at);
+        let earlier = tx.db.deleted_recipients().recipient_did().find(&recipient_did);
+        // Without a record there is nothing to bring back, and no row is written.
+        if stored.is_some() || earlier.is_some() {
+            let deleted_at = requested_at.max(stored.unwrap_or(0)).max(earlier.as_ref().map_or(0, |d| d.deleted_at));
+            tx.db.preferences().recipient_did().delete(&recipient_did);
+            let row = DeletedRecipient { recipient_did: recipient_did.clone(), deleted_at };
+            match earlier {
+                Some(_) => tx.db.deleted_recipients().recipient_did().update(row),
+                None => tx.db.deleted_recipients().insert(row),
+            };
+        }
+
+        // `by_sender` starts with recipient_did, so this prefix is every message *to* it.
+        let mut ids: Vec<String> = tx.db.messages().by_sender().filter(&recipient_did).map(|m| m.message_id).collect();
+        ids.extend(tx.db.agent_inbox().in_order().filter(&recipient_did).map(|e| e.message_id));
+        ids.sort();
+        ids.dedup();
+        Ok(ids.iter().filter(|id| delete_one(tx, &recipient_did, id)).count() as u64)
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::month_of;
+    use super::*;
+
+    fn ack(status: &str, delivered_at: Option<u64>) -> Ack {
+        Ack {
+            message_id: "m".into(),
+            status: status.into(),
+            channel_used: delivered_at.map(|_| "agent-inbox".into()),
+            delivered_at,
+            read_at: None,
+            responded_at: None,
+            error_code: Some("TTL_ELAPSED".into()),
+            updated_at: 1,
+        }
+    }
+
+    #[test]
+    fn a_delivered_message_stays_delivered_after_its_ttl() {
+        for status in ["delivered", "read", "responded", "failed", "expired"] {
+            assert!(!expires(status, Some(10), 20), "{status}");
+        }
+    }
+
+    #[test]
+    fn a_pending_message_expires_after_its_ttl_only() {
+        assert!(expires("pending", Some(10), 20));
+        assert!(!expires("pending", Some(20), 20));
+        assert!(!expires("pending", Some(30), 20));
+        assert!(!expires("pending", None, 20));
+    }
+
+    #[test]
+    fn repair_restores_only_delivered_acks() {
+        let fixed = repaired(&ack("expired", Some(5))).unwrap();
+        assert_eq!(fixed.status, "delivered");
+        assert_eq!(fixed.error_code, None);
+        assert_eq!((fixed.delivered_at, fixed.channel_used.as_deref()), (Some(5), Some("agent-inbox")));
+        assert!(repaired(&fixed).is_none(), "a second run changes nothing");
+        assert!(repaired(&ack("expired", None)).is_none(), "really expired");
+        assert!(repaired(&ack("failed", Some(5))).is_none());
+    }
+
+    #[test]
+    fn an_old_record_cannot_follow_a_deletion() {
+        assert!(newer_than_deletion(None, 1));
+        let deleted = || Some(DeletedRecipient { recipient_did: "d".into(), deleted_at: 100 });
+        assert!(!newer_than_deletion(deleted(), 99));
+        assert!(!newer_than_deletion(deleted(), 100));
+        assert!(newer_than_deletion(deleted(), 101));
+    }
 
     #[test]
     fn month_of_utc_boundaries() {

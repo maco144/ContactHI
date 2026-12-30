@@ -352,6 +352,21 @@ curl -s https://chi.delivery/v1/inbox/list -H 'content-type: application/json' -
 | 409 | `REQUEST_REPLAYED` | The request was already used |
 | 503 | `SPACETIMEDB_UNAVAILABLE` | The database did not answer, or runs a module without these procedures. Sign a new request to retry |
 
+### POST /v1/inbox/delete and POST /v1/recipient/delete
+
+Signed and checked like the inbox requests above, and each works once, too.
+
+- `inbox.delete`, with `message_id`: deletes one message to this recipient — its inbox entry, the router's record of it and its thread link — also one delivered on another channel. Answers `{"message_id": "…", "deleted": true}`, or 404 `MESSAGE_NOT_FOUND`. A message still being delivered (status `pending`) cannot be deleted yet and is also 404: deleting it then would let the delivery put it back in the inbox.
+- `recipient.delete`, with no other fields: deletes everything of the address — the preference record and every message to it, with its inbox entry and thread link. Answers `{"recipient_did": "…", "deleted": true, "messages_deleted": 3}`. Afterwards every sender is refused as for an address that never registered (`RECIPIENT_NOT_FOUND`). A message still being delivered at that moment stays. A preference record whose `created_at` is not after the request's `created_at` (and the deleted record's) is refused with 409 `PREFERENCES_OUTDATED`, so a copy of an old record cannot bring the address back; a newly signed one registers it again.
+
+What stays, and why:
+- The message's row in `acks`: it holds no address and no content, the sender may still ask `/v1/status` for it, and it keeps the `message_id` used (a repeat is `DUPLICATE_MESSAGE`).
+- `sender_usage`: it counts what a sender sent, not to whom. Deleting it would hand the sender its allowance back.
+- Messages this DID sent to others: they are in those recipients' inboxes.
+- A row in `deleted_recipients`, with the DID and the time of the deletion: it is what refuses the old records.
+
+A deleted message no longer counts toward the sender's rate limit for this recipient.
+
 ---
 
 ### GET /v1/ready
@@ -384,7 +399,7 @@ Node health check and capability advertisement. Used by the router federation fo
     "url": "https://nullcone.example.com"
   },
   "capabilities": {
-    "channels": ["agent-inbox", "push", "sms"],
+    "channels": ["agent-inbox", "webhook", "push", "sms"],
     "max_ttl_seconds": 604800,
     "max_payload_bytes": 1048576,
     "rate_limit": "200/min"
@@ -405,6 +420,14 @@ The rule that allows a message lists its channels. The router tries them in that
 | `sms` | Twilio SMS. Fallback for non-app users. | Twilio env vars + phone in prefs |
 | `email` | SMTP email. Lowest-priority fallback. | SMTP env vars + email in prefs |
 | `webhook` | HTTP POST to a URL. Used for service/agent recipients. | Webhook URL in prefs |
+
+`capabilities.channels` in `/v1/health` lists `agent-inbox` and `webhook` always, and `push`, `sms` or `email` when their settings are there.
+
+### Webhook
+
+The router POSTs JSON to the record's `webhook_url`: `chi_version`, `message_id`, `sender_did`, `sender_type`, `intent`, `payload_type`, `payload`, `created_at`, and `envelope`, the whole envelope exactly as the sender signed it. Headers: `X-Chi-Message-ID`, `X-Chi-Version`. There is no shared secret; the receiver checks `envelope` with the SDK's `verifyWebhook` (sender's signature, its own recipient DID, age) and trusts only what that returns, not the copied fields (spec §8.7). `payload` is in the body twice, so it can be up to about 2 MB. A valid sender signature does not show that a router delivered the message: a sender that knows the URL can post to it directly.
+
+Only `https://` to a name whose every address is public. The name is resolved once and the router connects to the checked address, TLS checked against the name. No redirect is followed, the answer's body is not read, and after 10 seconds, DNS included, the channel has failed. Any failure before an answer is `WEBHOOK_FAILED` to the sender; the reason is only logged.
 
 ## Federation
 
@@ -459,4 +482,12 @@ A delivery whose `update_ack` call fails is not counted. The router logs it as `
 
 The way back is the old router on the new module: it works as before, and the module goes on counting. The old module cannot be published over the new one, because removing a table is not a migration `spacetime publish` makes. Never pass `--delete-data`: it deletes every message, preference and ack.
 
-The module accepts calls only from identities in `authorized_routers`. The `acks` and `router_nodes` tables are public, so any client can subscribe to delivery status or discover peers over WebSocket. `messages`, `message_threads`, `agent_inbox`, `used_requests`, `preferences`, `preference_cache`, `sender_usage` and `sender_plans` are private and readable only by the database owner.
+**Deploying the module with deletion and the expiry fix.** Module first, then the router:
+
+1. Publish the new module over the old one, as in step 1 above, **without `--delete-data`**. It adds the table `deleted_recipients` and an index on `acks.status`, in place; every row stays. From then on `expire_messages` reads only pending acks and turns only those into `expired`: a delivered message stays `delivered`.
+2. Then deploy the router. At startup it calls `repair_delivered_acks` once: every ack that is `expired` but has a `delivered_at` was delivered before an earlier `expire_messages` overwrote it, and goes back to `delivered` with no `error_code`. It reads only `expired` acks and changes nothing on a second run, so every restart may run it. The log says `[startup] Could not repair delivered acks` if it failed; restarting the router tries again. To check, as the owner: `spacetime sql --server local contacthi "SELECT message_id, delivered_at FROM acks WHERE status = 'expired'"` lists only rows whose `delivered_at` is none.
+3. `POST /v1/inbox/delete` and `POST /v1/recipient/delete` answer 503 until step 1 is done.
+
+The way back is the old router on the new module: it works as before, but its `expire_messages` call runs the new module, so delivered acks stay delivered. The repaired rows stay repaired. The old module cannot be published over the new one (removing a table is not a migration `spacetime publish` makes); never pass `--delete-data`.
+
+The module accepts calls only from identities in `authorized_routers`. The `acks` and `router_nodes` tables are public, so any client can subscribe to delivery status or discover peers over WebSocket. `messages`, `message_threads`, `agent_inbox`, `used_requests`, `preferences`, `preference_cache`, `deleted_recipients`, `sender_usage` and `sender_plans` are private and readable only by the database owner.

@@ -6,18 +6,19 @@ import path from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
 import type { ChiEnvelope } from '../src/middleware/validate';
 import { deliverWebhook, isPublicAddress, WebhookNet } from '../src/services/delivery';
+import { createEnvelope, didFromPrivateKey, signEnvelope, verifyWebhook } from '../../../sdk/src';
 
 const fixture = (name: string) => readFileSync(path.join(__dirname, 'fixtures', name), 'utf8');
 const ca = fixture('webhook.test.crt');
 const message = { message_id: 'm1', sender_did: 'did:chi:x', sender_type: 'AA', intent: 'inform.test',
   payload_type: 'text/plain', payload: 'hi', created_at: 1 } as ChiEnvelope;
 
-let seen: { host?: string; url?: string; body: string }[] = [];
+let seen: { host?: string; url?: string; body: string; headers?: import('node:http').IncomingHttpHeaders }[] = [];
 let answer: (res: import('node:http').ServerResponse) => void;
 const server: Server = createServer({ key: fixture('webhook.test.key'), cert: ca }, (req, res) => {
   let body = '';
   req.on('data', (d) => (body += d));
-  req.on('end', () => { seen.push({ host: req.headers.host, url: req.url, body }); answer(res); });
+  req.on('end', () => { seen.push({ host: req.headers.host, url: req.url, body, headers: req.headers }); answer(res); });
 });
 let port: number;
 before(() => new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => {
@@ -115,4 +116,29 @@ test('the time limit covers DNS and the request; an endless answer is not read',
 
   answer = (res) => { res.writeHead(200); const more = (err?: unknown) => { if (!err) res.write('x'.repeat(65536), more); }; more(); };
   assert.equal((await deliverWebhook(hook(), message, net(['127.0.0.1']))).success, true);
+});
+
+test('a real delivery carries the envelope as signed, and the SDK accepts it at the receiver', async () => {
+  const sender_key = 'a'.repeat(64); // test keys, used nowhere else
+  const recipient_did = await didFromPrivateKey('c'.repeat(64));
+  const signed = await signEnvelope(createEnvelope({
+    sender_did: await didFromPrivateKey(sender_key),
+    sender_type: 'AA',
+    recipient_did: `${recipient_did}#AA`, // another spelling of the same recipient, signed as written
+    intent: 'inform.test',
+    content: 'hi',
+    priority: 7,
+  }), sender_key);
+  assert.equal((await deliverWebhook(hook(), signed as ChiEnvelope, net(['127.0.0.1']))).success, true);
+  const body = JSON.parse(seen[0].body);
+  assert.deepEqual(body.envelope, signed, 'whole, with signature, recipient_did, ttl_seconds and priority');
+  assert.deepEqual(
+    [body.chi_version, body.message_id, body.sender_did, body.sender_type, body.intent, body.payload_type, body.payload, body.created_at],
+    ['1.0', signed.message_id, signed.sender_did, 'AA', 'inform.test', signed.payload_type, signed.payload, signed.created_at],
+    'the fields bodies had before are still there',
+  );
+  assert.equal(seen[0].headers?.['x-chi-message-id'], signed.message_id);
+  assert.deepEqual(await verifyWebhook(seen[0].body, { recipient_did }), signed);
+  assert.deepEqual(await verifyWebhook(body, { recipient_did }), signed);
+  assert.equal(await verifyWebhook(body, { recipient_did: await didFromPrivateKey('d'.repeat(64)) }), null);
 });
