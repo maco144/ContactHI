@@ -40,6 +40,8 @@ export class FakeSpacetime {
   deletedIds = new Set<string>();
   /** How often `repair_delivered_acks` ran */
   repairs = 0;
+  /** The `keep_ms` of every `delete_old_messages` run */
+  keptMs: number[] = [];
   /** Called before each answer, to change the state between calls. */
   before?: (name: string) => void;
   /** Function name (or `sql`) → [HTTP status, body], or 'silent', instead of the normal answer. */
@@ -151,6 +153,9 @@ export class FakeSpacetime {
       }
       case 'repair_delivered_acks':
         this.repairs++;
+        return [200, ''];
+      case 'delete_old_messages':
+        this.keptMs.push(args[0]);
         return [200, ''];
       case 'sql': {
         // Only the acks lookup by message_id has rows: every stored message has an ack, and a deleted one keeps it.

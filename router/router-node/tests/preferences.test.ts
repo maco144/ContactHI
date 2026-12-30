@@ -121,6 +121,8 @@ test('a record that does not say exactly what the router enforces: 400', async (
       { allowed_channels: [] }, { allowed_channels: ['fax'] }, { allowed_channels: undefined },
       { rate_limit: { count: 0, period_seconds: 1 } }, { rate_limit: { count: 1, period_seconds: 0 } },
       { rate_limit: { count: 1, period: 'day' } }, { rate_limit: { count: '1', period_seconds: 1 } },
+      // Longer than messages are kept: the count would miss deleted ones.
+      { rate_limit: { count: 1, period_seconds: 90 * 86_400 + 1 } },
       { rate_limit: null }, { time_window: { ...window, end_hour: 24 } },
       { time_window: { ...window, start_minute: 60 } }, { time_window: { ...window, end_hour: 9 } }, { time_window: { start: '09:00', end: '17:00' } },
       { time_window: { ...window, timezone: 'Europe/Berlin' } }, { blocklist: ['*.example.com'] },
@@ -133,6 +135,11 @@ test('a record that does not say exactly what the router enforces: 400', async (
   const blocklist = Array(1000).fill(sender);
   await refused(400, 'PREFERENCES_INVALID', await signed({ blocklist }));
   assert.equal((await put(await signed({ blocklist: blocklist.slice(500) }))).status, 200);
+});
+
+test('a rate-limit window as long as messages are kept is accepted', async () => {
+  const rules = [rule({ rate_limit: { count: 1, period_seconds: 90 * 86_400 } })];
+  assert.equal((await put(await signed({ rules }))).status, 200);
 });
 
 test('database down: 503', async () => {
@@ -152,6 +159,12 @@ const reason = async (...args: Parameters<typeof decide>) => {
   const result = await decide(...args);
   return result.granted ? 'granted' : result.reason;
 };
+
+test('a stored record with a window longer than messages are kept refuses everyone', async () => {
+  const limited = (period_seconds: number) => ({ rules: [rule({ rate_limit: { count: 5, period_seconds } })] });
+  assert.equal(await reason(limited(90 * 86_400)), 'granted');
+  assert.equal(await reason(limited(90 * 86_400 + 1)), 'PREFERENCES_INVALID');
+});
 
 test('the most specific rule applies, whatever the order', async () => {
   // Each rule permits another channel, so the answer shows which one matched.
