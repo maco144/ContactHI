@@ -1,5 +1,6 @@
 import { VALID_ENTITY_TYPES, VALID_INTENT_CLASSES } from '../middleware/validate';
-import { isSenderDid, isSignedBy } from '../middleware/verifySender';
+import { generateKeyPairSync, sign } from 'crypto';
+import { canonicalize, isSenderDid, isSignedBy } from '../middleware/verifySender';
 import { getPreferenceRecord } from './spacetime';
 
 /**
@@ -129,6 +130,21 @@ export function verifyRecord(json: string, recipient_did: string): PreferenceRec
   return valid ? record : null;
 }
 
+/**
+ * A valid record of a throwaway key, made at startup. Checked in place of a missing
+ * record, so that a recipient without one takes as long to refuse as one whose
+ * rules refuse: `/v1/check-permission` is unsigned and must not tell them apart.
+ */
+const DECOY = (() => {
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  const key = Buffer.from(publicKey.export({ format: 'jwk' }).x as string, 'base64url').toString('hex');
+  const record = {
+    action: PUT_ACTION, recipient_did: `did:chi:${key}`, created_at: 1, default_policy: 'block', rules: [],
+  };
+  const signature = sign(null, Buffer.from(canonicalize(record)), privateKey).toString('hex');
+  return { json: JSON.stringify({ ...record, signature }), did: record.recipient_did };
+})();
+
 // ---------------------------------------------------------------------------
 // The recipient
 // ---------------------------------------------------------------------------
@@ -252,7 +268,10 @@ export async function checkPermission(
     lastLookupAt = 0;
     throw err;
   }
-  if (json === null) return refuse('RECIPIENT_NOT_FOUND');
+  if (json === null) {
+    verifyRecord(DECOY.json, DECOY.did); // the same work as for a record; see DECOY
+    return refuse('RECIPIENT_NOT_FOUND');
+  }
 
   const record = verifyRecord(json, recipient_did);
   if (!record) {

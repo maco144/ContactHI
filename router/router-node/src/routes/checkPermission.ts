@@ -14,7 +14,8 @@ export const checkPermissionRouter = Router();
  * so they never submit a message that will be refused.
  *
  * The decision is this router's own: it reads the record the recipient signed and
- * applies its rules and rate limit.
+ * applies its rules and rate limit. The answer is only `allowed` and the channels,
+ * with `reason: 'PERMISSION_DENIED'` for every refusal.
  */
 checkPermissionRouter.post('/', async (req: Request, res: Response) => {
   const { sender_did, sender_type, recipient_did, intent } = (req.body ?? {}) as Record<
@@ -61,24 +62,24 @@ checkPermissionRouter.post('/', async (req: Request, res: Response) => {
       intent
     );
 
-    // Undefined unless SENDER_ALLOWANCES=on. Asked only when the recipient allows it.
-    // This request is not signed, so it says whether the message may be sent and
-    // nothing more: the sender's numbers are at the signed POST /v1/allowance.
-    const allowance = permission.granted && rate.allowed ? await checkAllowance(sender_did) : undefined;
+    // Undefined unless SENDER_ALLOWANCES=on. Asked for every request, refused or not,
+    // so no refusal takes less work than another. This request is not signed, so it
+    // says whether the message may be sent and nothing more: the sender's numbers
+    // are at the signed POST /v1/allowance.
+    const allowance = await checkAllowance(sender_did);
     const allowanceOk = allowance?.allowed ?? true;
 
     // A sender at its ceiling is not allowed to send right now, and saying
     // otherwise here only to refuse at /v1/send would be the worse answer.
     const allowed = permission.granted && rate.allowed && allowanceOk;
 
-    return res.status(200).json({
-      allowed,
-      allowed_channels: allowed ? permission.allowed_channels : [],
-      reason: !rate.allowed ? 'RATE_LIMIT_EXCEEDED' : !allowanceOk ? 'ALLOWANCE_EXCEEDED' : permission.reason,
-      ...(rate.limit != null
-        ? { rate_limit: rate.limit, rate_limit_remaining: rate.remaining ?? 0 }
-        : {}),
-    });
+    // Anyone may ask this, unsigned and for any sender_did, so the answer must not
+    // tell a refusal's cause or the recipient's rules: every refusal reads the same.
+    return res.status(200).json(
+      allowed
+        ? { allowed, allowed_channels: permission.allowed_channels }
+        : { allowed, allowed_channels: [], reason: 'PERMISSION_DENIED' }
+    );
   } catch (err) {
     console.error('[check-permission] failed:', err);
     return res.status(503).json({

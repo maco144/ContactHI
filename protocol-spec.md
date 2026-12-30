@@ -345,7 +345,7 @@ A record is at most 64 KB. A router MUST refuse a record with a field or value i
 
 ### 5.3 Rule Matching
 
-For each message the router looks up the record of the canonical recipient DID and decides in this order. The `reason` is what a refused sender sees.
+For each message the router looks up the record of the canonical recipient DID and decides in this order. The `reason` is what `/v1/send` answers a refused sender; `/v1/check-permission` answers every refusal with `PERMISSION_DENIED` (Section 7).
 
 | Step | Refused when | `reason` |
 |------|--------------|----------|
@@ -598,18 +598,16 @@ Ask the router whether a sender may contact a recipient, without sending anythin
 }
 ```
 
-**Response (200 OK):**
+**Response (200 OK):** `{"allowed": true, "allowed_channels": ["push", "agent-inbox"]}`, or for every refusal:
 ```json
 {
-  "allowed": true,
-  "allowed_channels": ["push", "agent-inbox"],
-  "reason": "<machine-readable reason code>",
-  "rate_limit": 5,
-  "rate_limit_remaining": 4
+  "allowed": false,
+  "allowed_channels": [],
+  "reason": "PERMISSION_DENIED"
 }
 ```
 
-The router decides exactly as for `/v1/send`, by Section 5.3. A router that cannot read the record, or the count for a rate limit, MUST answer 503 `REGISTRY_UNAVAILABLE` rather than returning a default. For a recipient without preferences the answer is `allowed: false` with `reason: "RECIPIENT_NOT_FOUND"`. On a router that limits senders by plan, a sender whose allowance is used up gets `allowed: false` with `reason: "ALLOWANCE_EXCEEDED"`. This request is not signed, so its answer MUST NOT carry the sender's plan or allowance numbers: those are for the sender alone, at `/v1/allowance`.
+The router decides exactly as for `/v1/send`, by Section 5.3, including the rate limit and, on a router that limits senders by plan, the sender's allowance. A router that cannot read the record, or the count for a rate limit, MUST answer 503 `REGISTRY_UNAVAILABLE` rather than returning a default. This request is not signed, so anyone can ask it for any `sender_did`. Its answer MUST NOT carry anything else: not why a message is refused (no preferences, a blocklist, a rule, a time window, a rate limit or an allowance all read the same), nor a rule's rate limit or the sends left, nor the sender's plan or allowance numbers. A signature on the request changes nothing. `/v1/send` answers with the reason (Section 5.3), and the sender reads its allowance at `/v1/allowance`.
 
 #### POST /v1/preferences
 

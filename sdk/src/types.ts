@@ -182,12 +182,11 @@ export interface PermissionResult {
   allowed: boolean
   /** Which channels are permitted (empty if denied) */
   allowed_channels: Channel[]
-  /** Machine-readable explanation */
-  reason?: string
-  /** Messages permitted per window by the matched rule, when it has a limit */
-  rate_limit?: number
-  /** Sends left in the current window, when there is a limit */
-  rate_limit_remaining?: number
+  /**
+   * Present on every refusal, always the same: the request is unsigned, so the
+   * router does not say why (no preferences, a rule, a blocklist, a limit).
+   */
+  reason?: 'PERMISSION_DENIED'
 }
 
 /** Acknowledgement from the router after delivery or status query */
