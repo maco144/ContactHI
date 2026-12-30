@@ -12,7 +12,7 @@
 <body>
 <main>
   <h1>Your CHI inbox</h1>
-  <p class="sub">Make a key, say who may write to you, read what they send. Your key stays in this browser; this router only sees what it signs.</p>
+  <p class="sub">Make a key, say who may write to you, read what they send. Your key stays in this browser. The router (the server behind this page, which passes messages on to you) only sees what your key signs.</p>
   <noscript><p class="bad">This page needs JavaScript: it makes and uses your key in this browser. Turn JavaScript on for this site and reload.</p></noscript>
   <p id="not-started" class="bad" role="alert">This page has not started: its script did not load or could not run. Check your connection and reload the page.</p>
   <p id="unsupported" class="bad" role="alert" hidden></p>
@@ -52,7 +52,17 @@
 
   <section id="rules" class="has-status" hidden>
     <h2>2. Who may write to you</h2>
-    <p class="note">Messages that match a rule land in the inbox below. Saving replaces every rule this key has, also ones set elsewhere.</p>
+    <p class="note">Messages that match a rule land in your messages below. Saving replaces every rule this key has, also ones set elsewhere.</p>
+    <details id="words">
+      <summary>What do these words mean?</summary>
+      <dl>
+        <dt>Address</dt><dd>The long code starting with did:chi:. It is public: give it to anyone who should write to you.</dd>
+        <dt>Private key</dt><dd>The secret that proves this address is yours. Never give it to anyone.</dd>
+        <dt>Sign</dt><dd>Your key adds a seal to what you send, so the router knows it comes from you. The key itself is never sent.</dd>
+        <dt>Who may write: "From"</dt><dd>Each sender says what kind it is. People are persons. Conversational agents are chat programs, such as an assistant you talk to. Language models and generative models are AI programs that write text or make pictures. Autonomous agents are programs that act on their own for someone. Copilots are assistants built into another app. Robots, drones and vehicles are machines. Swarms are many programs working together. A sender can say the wrong kind, so allow only what you would accept from anyone.</dd>
+        <dt>What about: "About"</dt><dd>Each message says what kind it is. News tells you something. A question asks you for information. An approval asks you to allow something. An escalation hands you a problem a program could not solve. A result tells you how something you asked for ended.</dd>
+      </dl>
+    </details>
     <p id="rules-state" class="note"></p>
     <div id="rule-list"></div>
     <button id="add-rule" class="quiet">Add a rule</button>
@@ -74,9 +84,19 @@
       <button id="test" class="quiet">Send me a test message</button>
     </div>
     <p class="status" role="status" aria-live="polite"></p>
+    <p class="note">A message is deleted 90 days after it was delivered, read or not. The sender can still see that it was delivered.</p>
     <ol id="messages"></ol>
     <button id="more" class="quiet" hidden>Older messages</button>
   </section>
+
+  <section id="erase" class="has-status" hidden>
+    <h2>4. Delete everything</h2>
+    <p class="note">Deletes your rules and every message to you from this router, for good. You are asked first, with what goes and what stays.</p>
+    <button id="delete-all" class="danger">Delete my address and all its messages</button>
+    <p class="status" role="status" aria-live="polite"></p>
+    <button id="forget-after" class="quiet" hidden>Forget the key in this browser too</button>
+  </section>
+  <p class="note"><a href="/privacy">Privacy</a> · <a href="/terms">Terms of use</a></p>
 </main>
 <template id="rule">
   <div class="rule">
@@ -88,10 +108,13 @@
 </template>
 <template id="message">
   <li class="has-status">
-    <div class="meta"><span class="state"></span> · <span class="intent"></span> · <span class="when"></span></div>
+    <div class="meta"><span class="state"></span> · <span class="kind"></span><span class="intent"></span> · <span class="when"></span></div>
     <div class="from"></div>
     <pre class="text"></pre>
-    <button class="mark quiet">Mark read</button>
+    <div class="buttons">
+      <button class="mark quiet">Mark read</button>
+      <button class="delete quiet">Delete this message</button>
+    </div>
     <p class="status" role="status" aria-live="polite"></p>
   </li>
 </template>

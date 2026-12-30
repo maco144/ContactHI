@@ -165,6 +165,9 @@ npm test               # jest
   for you.
 - A reducer that returns `Err` answers HTTP 530. A procedure's `Err` is an ordinary value:
   HTTP 200 with `[1, "reason"]`, against `[0, value]` for `Ok`.
+- SQL has no literal for an `Option` column (2.0.4's parser takes only plain types, strings,
+  timestamps, bytes, identities and uuids): `UPDATE … SET delivered_at = …` is a 400 whatever
+  you write. `scripts/test-spacetime.sh` moves its engine's clock instead (`scripts/clock-shift.c`).
 - Making a table private, adding a table and adding an index all migrate in place on
   `spacetime publish` and keep the rows. Never pass `--delete-data`.
 
@@ -213,8 +216,9 @@ Router tries channels in the order declared in the recipient's preference rules.
 | `GET` | `/v1/health` | Node health + capabilities |
 | `GET` | `/v1/ready` | 200 only if this router can use SpacetimeDB now, else 503 |
 | `POST` | `/v1/preferences/get` | A recipient reads back its own stored record (signed) |
-| `GET` | `/me` | Page for recipients: makes a key in the browser, signs rules, reads the inbox (`routes/me.ts`, `public/`; only with `ME_PAGE=on`, else 404; `noindex`) |
+| `GET` | `/me` | Page for recipients: makes a key in the browser, signs rules, reads and deletes messages, deletes the address (`routes/me.ts`, `public/`; only with `ME_PAGE=on`, else 404; `noindex`) |
 | `GET` | `/` | Root info page |
+| `GET` | `/privacy`, `/terms` | Privacy page and terms of use (`routes/legal.ts`, static, no script) |
 
 `/v1/check-permission` takes `{sender_did, sender_type, recipient_did, intent}` and
 answers `{allowed, allowed_channels}`, plus `reason: 'PERMISSION_DENIED'` on every refusal.
@@ -230,11 +234,13 @@ in `used_requests`, because routers are stateless. Only `did:chi:<public key>` r
 read; an old `did:chi:cosmos1…` recipient holds no Ed25519 key. `/v1/inbox/delete` and `/v1/recipient/delete`
 (`routes/recipient.ts`) are signed the same way. After `recipient.delete` the address refuses like one that never
 registered, and `deleted_recipients` keeps its DID and time so `put_preferences` refuses any record not newer.
-Acks, `sender_usage` and messages the DID sent to others stay (README "POST /v1/inbox/delete"). Nothing is deleted
-by itself after a time.
+Acks, `sender_usage` and messages the DID sent to others stay (README "POST /v1/inbox/delete").
+The sweep's `delete_old_messages` deletes each message (record, inbox entry, thread link) `MESSAGE_KEEP_SECONDS`
+(90 days) after delivery, or after acceptance if never delivered, never sooner whatever the caller passes (`MIN_KEEP_MS`); the ack and `sender_usage` stay. At most 500 per run,
+through indexes on `created_at`. A rate-limit `period_seconds` may not be longer (README "Messages are kept 90 days").
 
 Every answer carries HSTS, `nosniff` and a `default-src 'none'` CSP, and no `X-Powered-By`
-(`middleware/securityHeaders.ts`, installed first). `/` (`routes/root.ts`, its style allowed by hash) and
+(`middleware/securityHeaders.ts`, installed first). `/`, `/privacy` and `/terms` (`routes/staticPage.ts`, their style allowed by hash) and
 `/me` set their own CSP.
 
 `/v1/health` reports `registry.consent_enforcement` as `router` only if the latest preference lookup
@@ -374,7 +380,7 @@ The form on chi.contact posts to `/api/contact`, which the web server passes to 
 ## Testing Philosophy
 
 - SDK tests live in `sdk/tests/` and use Jest + ts-jest (124 tests)
-- Module unit tests: `cargo test` in `router/spacetimedb-module` (5 tests: expiry, repair, deletion, month)
+- Module unit tests: `cargo test` in `router/spacetimedb-module` (8 tests: expiry, repair, deletion, 90-day deletion and its floor, month)
 - Contract tests live in `contracts/src/tests.rs`, run with `cargo test` (31 tests)
 - ⚠️ **`cargo test` on zero tests prints `test result: ok`.** The contract had no
   tests at all until 2026-09-02 and reported success the whole time. Check the
@@ -386,7 +392,7 @@ The form on chi.contact posts to `/api/contact`, which the web server passes to 
 - `scripts/test-spacetime.sh` runs the module and the router against a throwaway local
   engine: caller checks on every reducer and procedure, table access, send → status → inbox. Run it when you
   change either side; a new reducer or procedure must be added to its `CALLS` or `PROCEDURES` list or it fails
-- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 123 tests; `tsconfig.test.json` type-checks `src/` and `tests/` first):
+- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 136 tests; `tsconfig.test.json` type-checks `src/` and `tests/` first):
   `consent.test.ts` runs a real router process against a fake SpacetimeDB (`fakeSpacetime.ts`);
   `preferences.test.ts` checks registration and the meaning of every rule;
   `send.test.ts` checks sender signatures on `/v1/send` with envelopes from the SDK;
@@ -397,8 +403,11 @@ The form on chi.contact posts to `/api/contact`, which the web server passes to 
   `webhook.test.ts` checks which webhook addresses are refused and that the SDK's `verifyWebhook` accepts a real delivery and checks its receipt (TLS fixture in `tests/fixtures/`, key in `tests/receiptKey.ts`);
   `receipt.test.ts` checks delivery receipts with the SDK's `verifyReceipt`;
   `me.test.ts` runs the `/me` page's own `public/chi.js`: key, rule, message, read;
-  `mePage.test.ts` runs `/me` in headless Chromium at 390 px (`tests/browser.ts`, DevTools protocol, no package;
+  `mePage.test.ts` runs `/me` in headless Chromium at 390 px, plus 360x640, 390x844 and desktop for layout, and both deletions (`tests/browser.ts`, DevTools protocol, no package;
   `CHROME`, else a Playwright cache in `~/.cache/ms-playwright`, else `google-chrome`, `google-chrome-stable`,
   `chromium` or `chromium-browser` on `PATH` or in `/usr/bin`, else it fails);
-  `findChrome.test.ts` checks that lookup order with fake paths
+  `findChrome.test.ts` checks that lookup order with fake paths;
+  `retention.test.ts` checks that the sweep deletes old messages with the 90-day constant;
+  `packedSdk.test.ts` packs the SDK, installs the tarball offline in an empty folder and runs the
+  README quick start from ESM, CommonJS and TypeScript (release steps: `sdk/RELEASING.md`)
 - All SDK tests mock the router's HTTP answers

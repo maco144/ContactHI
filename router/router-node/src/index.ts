@@ -11,6 +11,7 @@ import { preferencesRouter } from './routes/preferences';
 import { allowanceRouter } from './routes/allowance';
 import { meRouter } from './routes/me';
 import { rootPage } from './routes/root';
+import { privacyPage, termsPage } from './routes/legal';
 import { installSecurityHeaders } from './middleware/securityHeaders';
 import { installRateLimit } from './middleware/rateLimit';
 import { installJsonBody } from './middleware/jsonBody';
@@ -45,6 +46,8 @@ if (config.sender_allowances) app.use('/v1/allowance', allowanceRouter);
 
 // Root — node info page
 app.get('/', rootPage);
+app.get('/privacy', privacyPage);
+app.get('/terms', termsPage);
 
 // 404 catch-all
 app.use((_req, res) => {

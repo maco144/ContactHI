@@ -6,7 +6,7 @@
 #
 # Usage: STDB_BIN=/path/to/spacetimedb-standalone scripts/test-spacetime.sh
 #   Engine 2.0.4: the spacetime-*.tar.gz asset of the SpacetimeDB v2.0.4 release.
-#   Needs cargo (wasm32-unknown-unknown), node, curl, jq, openssl 3. Touches no real database.
+#   Needs cargo (wasm32-unknown-unknown), node, curl, jq, openssl 3, a C compiler. Touches no real database.
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -34,7 +34,11 @@ WASM="${CARGO_TARGET_DIR:-router/spacetimedb-module/target}/wasm32-unknown-unkno
 [ -d router/router-node/node_modules ] || npm ci --prefix router/router-node
 npm run -s build --prefix router/router-node
 
-"$STDB_BIN" start --listen-addr "127.0.0.1:$STDB_PORT" --data-dir "$TMP/data" --non-interactive \
+# The engine's wall clock can be moved on (scripts/clock-shift.c): SQL cannot set an Option column.
+cc -shared -fPIC -O2 -o "$TMP/clock-shift.so" scripts/clock-shift.c -ldl
+shift_clock() { printf '%020d' "$1" | dd of="$TMP/shift" conv=notrunc status=none; } # seconds
+shift_clock 0
+CLOCK_SHIFT_FILE="$TMP/shift" LD_PRELOAD="$TMP/clock-shift.so" "$STDB_BIN" start --listen-addr "127.0.0.1:$STDB_PORT" --data-dir "$TMP/data" --non-interactive \
   --jwt-pub-key-path "$TMP/pub" --jwt-priv-key-path "$TMP/priv" >"$TMP/engine.log" 2>&1 & PIDS+=($!)
 wait_for "$STDB/v1/ping"
 for who in owner router other; do curl -s -X POST "$STDB/v1/identity" >"$TMP/$who.json"; done
@@ -52,6 +56,7 @@ CALLS=( # every reducer, with well-formed arguments
   'write_agent_inbox ["x","did:b","did:a","AA","inform.x","text/plain","1",1]'
   'expire_messages []'
   'repair_delivered_acks []'
+  'delete_old_messages [1]'
 )
 PROCEDURES=( # every procedure; a refusal is HTTP 200 with [1, reason]
   'count_messages_since ["did:chi:a","did:chi:b",0]'
@@ -234,7 +239,7 @@ check "expired is an error" 530 "$(post "$ROUTER" call/submit_message '["t5","di
 echo "== rate limit"
 new_key "$TMP/limited.pem"; LIMITED=$(key_did "$TMP/limited.pem")
 check "at most 3 messages" 200 "$(prefs "$TMP/limited.pem" block "$(date +%s%3N)" '[{"sender_type": "AA", "intent": "inform",
-  "allowed_channels": ["agent-inbox"], "rate_limit": {"count": 3, "period_seconds": 1000000000}}]')"
+  "allowed_channels": ["agent-inbox"], "rate_limit": {"count": 3, "period_seconds": 7776000}}]')"
 check "ten at once, three accepted" "3 202 7 429" "$(for i in $(seq 10); do echo "$(send "l$i" . "$LIMITED")" & done | sort | uniq -c | xargs)"
 post "$OWNER" sql "SELECT message_id FROM messages WHERE recipient_did = '$LIMITED'" >/dev/null
 STORED=$(jq -r '.[0].rows[][0]' "$TMP/out" | sort | xargs)
@@ -243,6 +248,46 @@ post "$OWNER" sql "SELECT message_id FROM agent_inbox WHERE recipient_did = '$LI
 check "the same three delivered" "$STORED" "$(jq -r '.[0].rows[][0]' "$TMP/out" | sort | xargs)"
 check "no ack for the refused" 3 "$(for i in $(seq 10); do curl -s -o /dev/null -w '%{http_code}\n' "$CHI/v1/status/l$i"; done | grep -c 200)"
 check "repeated, limit used up" "409 DUPLICATE_MESSAGE" "$(send "${STORED%% *}" . "$LIMITED") $(jq -r .error "$TMP/sent")"
+
+echo "== old messages"
+KEEP=7776000000 NOW=$(date +%s%3N) # 90 days in ms, as MESSAGE_KEEP_SECONDS
+old() { # message_id, accepted this long ago, reply_to → submit_message, failed: never delivered
+  post "$ROUTER" call/submit_message "$(printf '["%s","did:old","AA","did:b","inform.x",1,300,"text/plain",%s,%s,"n","%s"]' \
+    "$1" "$((NOW - $2))" "$((NOW + 300000))" "$3")" >/dev/null
+  post "$ROUTER" call/write_agent_inbox "[\"$1\",\"did:b\",\"did:old\",\"AA\",\"inform.x\",\"text/plain\",\"1\",$NOW]" >/dev/null
+}
+rows() { post "$OWNER" sql "SELECT message_id FROM $1 WHERE message_id = '$2'" >/dev/null; jq '.[0].rows | length' "$TMP/out"; }
+old o-89 $((KEEP - 86400000)) "" && old o-90 $((KEEP + 1000)) o-89 && old o-del $((KEEP + 86400000)) ""
+for id in o-89 o-90; do post "$ROUTER" call/update_ack "[\"$id\",\"failed\",{\"none\":[]},{\"some\":\"CHANNEL_UNAVAILABLE\"}]" >/dev/null; done
+post "$ROUTER" call/update_ack '["o-del","delivered",{"some":"agent-inbox"},{"none":[]}]' >/dev/null
+month() { post "$ROUTER" call/sender_month '["did:old"]' >/dev/null; jq -c . "$TMP/out"; }
+MONTH=$(month)
+check "o-del counted"            "[0,[[1,[]],1]]" "$MONTH"
+post "$OWNER" sql "SELECT COUNT(*) AS n FROM messages WHERE created_at <= $((NOW - KEEP))" >/dev/null
+# At most what goes: o-90, o-del, and e-* above (accepted at 1); o-del and e-delivered stay.
+check "counted beforehand (README)" 5 "$(jq '.[0].rows[0][0]' "$TMP/out")"
+check "the sweep deletes"        200 "$(post "$ROUTER" call/delete_old_messages "[$KEEP]")"
+check "90 days: gone"            "0 0 0" "$(rows messages o-90) $(rows agent_inbox o-90) $(rows message_threads o-90)"
+check "89 days: stays"           "1 1" "$(rows messages o-89) $(rows agent_inbox o-89)"
+check "accepted 91 days ago, delivered now: stays" "1 1" "$(rows messages o-del) $(rows agent_inbox o-del)"
+check "an inbox entry without a message goes" "0 0" "$(rows agent_inbox p100) $(rows agent_inbox big1)"
+check "its ack stays as it was"  "failed CHANNEL_UNAVAILABLE" "$(ack o-90 | jq -r '"\(.status) \(.error)"')"
+check "its id stays used"        530 "$(post "$ROUTER" call/submit_message '["o-90","did:old","AA","did:b","inform.x",1,300,"text/plain",1,99999999999999,"n",""]')"
+check "also through the router"  "409 DUPLICATE_MESSAGE" "$(send o-90) $(jq -r .error "$TMP/sent")"
+check "a 1 ms keep is held to 90 days" 200 "$(post "$ROUTER" call/delete_old_messages "[1]")"
+check "89 days and delivered now: both stay" "1 1 1 1" "$(rows messages o-del) $(rows agent_inbox o-del) $(rows messages o-89) $(rows agent_inbox o-89)"
+# The owner moves o-89's acceptance 90 days back. o-del's delivery cannot be moved the same
+# way (SQL in engine 2.0.4 has no literal for an Option column), so the engine's clock moves
+# 90 days on for the next sweep, as if the time passed, and back.
+check "the owner backdates o-89"   200 "$(post "$OWNER" sql "UPDATE messages SET created_at = $((NOW - KEEP - 1000)) WHERE message_id = 'o-89'")"
+shift_clock $(((KEEP + 1000) / 1000))
+check "the engine's clock is 90 days on" true "$(post "$ROUTER" call/register_node '["clock","http://x"]' >/dev/null
+  post "$OWNER" sql "SELECT last_seen FROM router_nodes WHERE node_id = 'clock'" >/dev/null; jq ".[0].rows[0][0] > $((NOW + KEEP))" "$TMP/out")"
+check "the next sweep, 90 days on" 200 "$(post "$ROUTER" call/delete_old_messages "[$KEEP]")"
+shift_clock 0
+check "delivered and unread: gone" "0 0 0 0" "$(rows messages o-del) $(rows agent_inbox o-del) $(rows messages o-89) $(rows agent_inbox o-89)"
+check "its ack stays delivered"  "delivered agent-inbox" "$(ack o-del | jq -r '"\(.status) \(.channel_used)"')"
+check "the month's count stays"  "$MONTH" "$(month)"
 
 echo "== table access"
 for t in messages message_threads agent_inbox used_requests preferences preference_cache deleted_recipients authorized_routers sender_usage sender_plans; do

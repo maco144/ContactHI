@@ -337,7 +337,7 @@ A rule has:
 | `sender_type` | yes | A code from Section 4.3, or `any`. |
 | `intent` | yes | An intent class from Section 6.3, or `any`. |
 | `allowed_channels` | yes | At least one of the channels in Section 8.1. |
-| `rate_limit` | no | At most `count` messages from one sender per `period_seconds`; whole numbers from 1. |
+| `rate_limit` | no | At most `count` messages from one sender per `period_seconds`; whole numbers from 1, `period_seconds` at most 7776000 (90 days, §7.5.1). |
 | `time_window` | no | Daily window in UTC. The end is not included. A window whose start is after its end passes midnight. Start and end MUST differ; leave the window out for the whole day. |
 | `blocklist` | no | Sender DIDs that are refused when this rule matches. |
 
@@ -766,6 +766,10 @@ The limit is the `rate_limit` of the matched rule. Routers count the messages th
 When a message would exceed a rate limit:
 - Return `RATE_LIMIT_EXCEEDED` immediately.
 - Include `retry_after` in the error response, set to when the next period begins.
+
+### 7.5.1 How Long Messages Are Kept
+
+A router deletes a message 90 days after it was delivered, or 90 days after it accepted it when it was never delivered: the stored text, the inbox entry (read or not) and its threading link. The ack keeps its status, so the sender can still ask for it, a repeated `message_id` is still `DUPLICATE_MESSAGE`, and monthly counts do not change. Because the rate-limit count needs the messages of the whole window, `period_seconds` is at most 7776000 (90 days); a record with a longer window is invalid.
 
 ### 7.6 Message Routing
 

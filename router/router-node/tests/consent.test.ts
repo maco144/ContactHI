@@ -106,7 +106,7 @@ async function assertUnavailable(): Promise<void> {
   assert.equal(db.messages.size, 0, 'nothing stored');
 }
 
-const allowPerWindow = (count: number, period_seconds = 1_000_000_000): Preferences => ({
+const allowPerWindow = (count: number, period_seconds = 90 * 86_400): Preferences => ({
   default_policy: 'block', rules: [{ ...ALLOW_AA.rules[0], rate_limit: { count, period_seconds } }],
 });
 const enforcement = async () =>
@@ -597,4 +597,30 @@ test('every answer carries the security headers and no X-Powered-By; / and /me s
   assert.doesNotMatch(csp, /script-src|unsafe/);
   assert.doesNotMatch(page, /<script|style="|operational|fonts\.googleapis/);
   assert.match(page, /not ready yet/);
+});
+
+test('/privacy and /terms answer 200 with the security headers, one style allowed by hash and no script', async () => {
+  const { createHash } = await import('node:crypto');
+  for (const path of ['/privacy', '/terms']) {
+    const res = await fetch(url + path);
+    assert.equal(res.status, 200, path);
+    assert.match(res.headers.get('content-type')!, /^text\/html/, path);
+    assert.equal(res.headers.get('x-powered-by'), null, path);
+    assert.equal(res.headers.get('strict-transport-security'), 'max-age=31536000', path);
+    assert.equal(res.headers.get('x-content-type-options'), 'nosniff', path);
+    const csp = res.headers.get('content-security-policy')!;
+    const page = await res.text();
+    const style = page.match(/<style>([\s\S]*?)<\/style>/)![1];
+    assert.equal(
+      csp,
+      `default-src 'none'; style-src 'sha256-${createHash('sha256').update(style).digest('base64')}'; ` +
+        "base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      path,
+    );
+    assert.doesNotMatch(page, /<script|\son[a-z]+=|style="|<img|<form|<iframe|href="\/me/i, path);
+    assert.match(page, /Rising Sun, 95 W\. Court St, Doylestown, PA 18901/, path);
+  }
+  const root = await (await fetch(`${url}/`)).text();
+  assert.match(root, /href="\/privacy"/);
+  assert.match(root, /href="\/terms"/);
 });

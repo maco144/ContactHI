@@ -1,7 +1,7 @@
 import { VALID_ENTITY_TYPES, VALID_INTENT_CLASSES } from '../middleware/validate';
 import { generateKeyPairSync, sign } from 'crypto';
 import { canonicalize, isSenderDid, isSignedBy } from '../middleware/verifySender';
-import { getPreferenceRecord } from './spacetime';
+import { getPreferenceRecord, MESSAGE_KEEP_SECONDS } from './spacetime';
 
 /**
  * Consent: a recipient's preferences are one JSON record, signed with the key in
@@ -83,7 +83,8 @@ const isRule = object({
   sender_type: oneOf(VALID_ENTITY_TYPES, 'any'),
   intent: oneOf(VALID_INTENT_CLASSES, 'any'),
   allowed_channels: listOf(oneOf(CHANNELS), 1),
-  rate_limit: optional(object({ count: integer(1), period_seconds: integer(1) })),
+  // A longer window would count messages that are already deleted.
+  rate_limit: optional(object({ count: integer(1), period_seconds: integer(1, MESSAGE_KEEP_SECONDS) })),
   time_window: optional((v) => isWindow(v) && !isEmpty(v as TimeWindow)),
   blocklist: optional(listOf(isSenderDid)),
 });

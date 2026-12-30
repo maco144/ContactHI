@@ -200,6 +200,7 @@ refuses to start without it. Consent has no setting: the router always enforces 
 | `contracts/README.md` | The contract that is not in use |
 | `router/router-node/README.md` | Router setup and API reference |
 | `sdk/README.md` | SDK quick-start and API docs |
+| `sdk/RELEASING.md` | How to publish the SDK to npm and switch the docs to `npm install` |
 
 ---
 
@@ -219,6 +220,7 @@ refuses to start without it. Consent has no setting: the router always enforces 
 | `router/router-node/tests/inbox.test.ts` | 13 | Who may read an inbox (`npm test`) |
 | `router/router-node/tests/cache.test.ts` | 2 | `TtlCache` stays at its cap (`npm test`) |
 | `router/router-node/tests/nullcone.test.ts` | 4 | How long and how many threat-feed answers are remembered (`npm test`) |
+| `router/router-node/tests/packedSdk.test.ts` | 4 | The packed SDK tarball, installed offline: README quick start from ESM, CommonJS and TypeScript (`npm test`) |
 
 The consent tests drive a real router process against a fake SpacetimeDB.
 `scripts/test-spacetime.sh` runs the router against a local engine.

@@ -445,12 +445,30 @@ export async function expireMessages(): Promise<void> {
   await callFunction('expire_messages', []);
 }
 
-export function startExpirySweep(): void {
-  setInterval(async () => {
+/**
+ * How long a message is kept: its text, inbox entry and thread link go this
+ * long after delivery, or after acceptance when it was never delivered. Its ack
+ * and the sender's monthly count stay. No rate-limit window may be longer
+ * (`preferences.ts`), or its count would lose messages.
+ */
+export const MESSAGE_KEEP_SECONDS = 90 * 86_400;
+
+/** Run the module's `delete_old_messages`: at most a few hundred per run, oldest first. */
+export async function deleteOldMessages(): Promise<void> {
+  await callFunction('delete_old_messages', [MESSAGE_KEEP_SECONDS * 1_000]);
+}
+
+/** Both parts of the sweep, each on its own: one failing does not stop the other. */
+export async function sweep(): Promise<void> {
+  for (const [part, run] of [['Expiry', expireMessages], ['Old-message', deleteOldMessages]] as const) {
     try {
-      await expireMessages();
+      await run();
     } catch (err) {
-      console.warn('[spacetime] Expiry sweep failed:', err);
+      console.warn(`[spacetime] ${part} sweep failed:`, err);
     }
-  }, EXPIRY_SWEEP_INTERVAL_MS);
+  }
+}
+
+export function startExpirySweep(): void {
+  setInterval(sweep, EXPIRY_SWEEP_INTERVAL_MS);
 }
