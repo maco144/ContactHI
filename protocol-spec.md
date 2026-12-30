@@ -40,15 +40,15 @@ CHI/1.0 is not a messaging application, not an inbox, and not a notification ser
 
 AI agents are becoming first-class internet citizens. They book appointments, monitor accounts, execute trades, draft documents, and escalate decisions to humans when they reach the boundary of their authority. Every agent — from a simple automation to an advanced autonomous system — occasionally needs to reach a human.
 
-Today, there is no standard for this. Agents send emails. They generate push notifications through proprietary SDKs. They POST to Slack webhooks. They place phone calls via Twilio. Each integration is ad-hoc, fragile, and — critically — decided by the agent's operator, not the human being contacted.
+Agents send emails. They generate push notifications through proprietary SDKs. They POST to Slack webhooks. They place phone calls via Twilio. Each integration is ad-hoc, fragile, and — critically — decided by the agent's operator, not the human being contacted.
 
-Left to market incumbents, agent-to-human communication defaults to opt-out. Platforms design for maximum reach, not human control. The result is an agentic spam crisis: a world where every AI system that touches a human's life also asserts the right to interrupt it.
+Without a record the human signs, every AI system that touches a human's life can assert the right to interrupt it.
 
 ### 1.2 Design Philosophy
 
 CHI/1.0 is built on a single philosophical premise: **humans set the rules first**.
 
-This inverts the incumbent model. Under CHI/1.0:
+Under CHI/1.0:
 
 1. A human signs and registers a preference record, declaring which types of senders may contact them, through which channels, at what frequency, and during which time windows.
 2. Before a router delivers any message, it checks the recipient's record: the signature first, then the rules.

@@ -736,6 +736,15 @@ const OLD_MESSAGES_PER_RUN: usize = 500;
 /// passed over, so it cannot hold back the ones behind it.
 const OLD_ROWS_READ_PER_RUN: usize = 10 * OLD_MESSAGES_PER_RUN;
 
+/// No message goes sooner than 90 days after delivery, whatever `keep_ms` a
+/// caller passes: the router's `MESSAGE_KEEP_SECONDS` is the same 90 days.
+const MIN_KEEP_MS: u64 = 90 * 86_400_000;
+
+/// The keep time `delete_old_messages` uses: the caller's, never below the floor.
+fn keep_at_least(keep_ms: u64) -> u64 {
+    keep_ms.max(MIN_KEEP_MS)
+}
+
 /// A message's text goes `keep_ms` after its delivery, or after the router
 /// accepted it when it was never delivered. `due` includes the last moment.
 fn due(accepted_at: u64, delivered_at: Option<u64>, keep_ms: u64, now: u64) -> bool {
@@ -743,8 +752,8 @@ fn due(accepted_at: u64, delivered_at: Option<u64>, keep_ms: u64, now: u64) -> b
 }
 
 /// Delete messages, with their inbox entry (read or not) and thread link,
-/// `keep_ms` after delivery (see `due`); the router passes its one retention
-/// constant. The ack stays with its status, so `/v1/status` still answers and
+/// `keep_ms` after delivery (see `due`), never sooner than `MIN_KEEP_MS`; the
+/// router passes its one retention constant. The ack stays with its status, so `/v1/status` still answers and
 /// `submit_message` still refuses the message_id; `sender_usage` stays, so a
 /// month's count does not change. Rate-limit windows are never longer than
 /// `keep_ms` (the router refuses longer ones), so `count_sent` loses nothing.
@@ -755,6 +764,7 @@ fn due(accepted_at: u64, delivered_at: Option<u64>, keep_ms: u64, now: u64) -> b
 #[spacetimedb::reducer]
 pub fn delete_old_messages(ctx: &ReducerContext, keep_ms: u64) -> Result<(), String> {
     require_router(ctx)?;
+    let keep_ms = keep_at_least(keep_ms);
     let ts = now_ms(ctx);
     // Nothing accepted after this can be due: delivery never comes before acceptance.
     let Some(cutoff) = ts.checked_sub(keep_ms) else { return Ok(()) };
@@ -1084,6 +1094,18 @@ mod tests {
         // A delivery time before acceptance cannot make it go sooner.
         assert!(!due(accepted, Some(0), KEEP, accepted + 89 * DAY));
         assert!(!due(u64::MAX - 1, None, KEEP, u64::MAX), "no overflow");
+    }
+
+    #[test]
+    fn no_caller_can_make_a_message_go_before_90_days() {
+        assert_eq!(MIN_KEEP_MS, KEEP);
+        for asked in [0, 1, DAY, KEEP - 1] {
+            assert_eq!(keep_at_least(asked), KEEP, "{} ms is held to 90 days", asked);
+        }
+        assert_eq!(keep_at_least(KEEP + 1), KEEP + 1, "a longer keep stays longer");
+        let accepted = 1_000 * DAY;
+        assert!(!due(accepted, Some(accepted), keep_at_least(1), accepted + 89 * DAY), "89 days stays, even with 1 ms");
+        assert!(due(accepted, Some(accepted), keep_at_least(1), accepted + KEEP), "90 days goes");
     }
 
     #[test]

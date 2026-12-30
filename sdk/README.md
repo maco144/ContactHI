@@ -56,7 +56,7 @@ npm install @contacthi/sdk
 yarn add @contacthi/sdk
 ```
 
-**Peer requirements**: Node.js ≥ 18 (for native `fetch`).
+**Requirements**: Node.js 20.19 or newer on 20.x, or 22.12 or newer: the SDK is CommonJS and loads `@noble/ed25519`, an ES module, with `require`.
 
 ---
 
@@ -479,4 +479,4 @@ npm test        # run jest test suite
 
 ## License
 
-[Rising Sun License v1.0](LICENSE.md), like the rest of ContactHI.
+[Rising Sun License v1.0](https://github.com/maco144/ContactHI/blob/main/sdk/LICENSE.md), like the rest of ContactHI.
