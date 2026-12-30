@@ -61,9 +61,13 @@
     line.scrollIntoView({ block: 'nearest' });
   }
 
-  /** Plain words for a refusal from the router. */
-  function plain(r) {
+  /**
+   * Plain words for a refusal from the router. `deleting`: a delete was refused,
+   * where a 503 means this router cannot delete yet.
+   */
+  function plain(r, deleting) {
     const code = r.body.reason || r.body.error;
+    if (deleting && r.status === 503) return 'Deleting is not switched on at this router yet. Try again later.';
     switch (code) {
       case 'RECIPIENT_NOT_FOUND': return 'Save your rules first: until then, every message to you is refused.';
       case 'RATE_LIMIT_EXCEEDED': return 'The daily limit in your rules is reached for this sender.';
@@ -227,13 +231,13 @@
     store.drop(SEED);
     location.reload();
   };
-  function forgetKey() {
-    if (!confirm('Forget the key in this browser? Without a copy of it, this address and its messages are lost.')) return;
+  function forgetKey(question) {
+    if (!confirm(question)) return;
     if (store.get(SEED) === me.seed) store.drop(SEED);
     store.drop(backedUpKey(me.did));
     location.reload();
   }
-  $('forget').onclick = forgetKey;
+  $('forget').onclick = () => forgetKey('Forget the key in this browser? Without a copy of it, this address and its messages are lost.');
   // Another tab made or forgot a key: show what this browser now holds.
   addEventListener('storage', (e) => { if (e.key === SEED && e.newValue !== (me && me.seed)) location.reload(); });
 
@@ -406,7 +410,7 @@
       if (r.status === 404) {
         throw new Error('Not deleted: the router does not hold this message now. It may be deleted already, or still on its way. Check for messages again.');
       }
-      if (!r.ok || r.body.deleted !== true) throw new Error(`Not deleted. ${plain(r)}`);
+      if (!r.ok || r.body.deleted !== true) throw new Error(`Not deleted. ${plain(r, true)}`);
       dropMessage(m.message_id);
       const next = li.nextElementSibling || li.previousElementSibling;
       li.remove();
@@ -591,7 +595,7 @@
     if (!confirm(ERASE)) return say(button, 'Nothing was deleted.', false);
     const r = await post('/v1/recipient/delete', await Chi.request(me, 'recipient.delete', ROUTER, {}))
       .catch((err) => { throw new Error(`Deleting was not confirmed. ${err.message}`); });
-    if (!r.ok || r.body.deleted !== true) throw new Error(`Deleting was not confirmed. ${plain(r)}`);
+    if (!r.ok || r.body.deleted !== true) throw new Error(`Deleting was not confirmed. ${plain(r, true)}`);
     reads++; // a check still running shows nothing
     for (const k of Object.keys(inbox)) delete inbox[k];
     markedHere.clear();
@@ -607,7 +611,8 @@
     say(button, `Deleted for good: your rules and ${n} message${n === 1 ? '' : 's'}. Every sender is now refused. ` +
       'Your key is still in this browser: keep it to save new rules later, or forget it.', true);
   });
-  $('forget-after').onclick = forgetKey;
+  $('forget-after').onclick = () => forgetKey('Forget the key in this browser too? Its rules and messages are already deleted. ' +
+    'Without a copy of the key, this address can never be used again.');
 
   // --- Start --------------------------------------------------------------
 

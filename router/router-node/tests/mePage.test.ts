@@ -648,7 +648,7 @@ test('one message is deleted only after a clear yes; cancelled or refused, it st
   await clearStatus(page);
   await page.press('#messages li:first-child .delete');
   const refused = await answer(page, '#messages li:first-child .delete');
-  assert.match(refused, /^Not deleted\. The router cannot reach its storage/);
+  assert.equal(refused, 'Not deleted. Deleting is not switched on at this router yet. Try again later.');
   assert.equal(await page.eval(`document.querySelector('#messages li:first-child .status').className`), 'status bad');
   assert.equal(await page.eval(`document.querySelectorAll('#messages li').length`), 2);
   delete db.broken.delete_message;
@@ -695,7 +695,7 @@ test('deleting everything says what goes and stays, refuses quietly on cancel, s
   db.broken.delete_recipient = [500, 'down'];
   await clearStatus(page);
   await page.press('#delete-all');
-  assert.match(await answer(page, '#delete-all'), /^Deleting was not confirmed\. The router cannot reach its storage/);
+  assert.equal(await answer(page, '#delete-all'), 'Deleting was not confirmed. Deleting is not switched on at this router yet. Try again later.');
   assert.equal(await page.eval(`document.querySelector('#erase > .status').className`), 'status bad');
   assert.equal(db.records.size, 1);
   assert.equal(await page.eval(`document.querySelectorAll('#messages li').length`), 1, 'nothing looks deleted');
@@ -720,7 +720,7 @@ test('deleting everything says what goes and stays, refuses quietly on cancel, s
   page.dialogs = [];
   await page.press('#forget-after');
   await page.until(`document.readyState === 'complete' && !localStorage.getItem('chi.me.seed') && !document.getElementById('no-key').hidden`);
-  assert.match(page.dialogs[0], /^Forget the key in this browser\?/);
+  assert.match(page.dialogs[0], /^Forget the key in this browser too\? Its rules and messages are already deleted\./);
   assert.deepEqual(page.errors, []);
 });
 
