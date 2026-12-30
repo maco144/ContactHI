@@ -619,6 +619,8 @@ test('/privacy and /terms answer 200 with the security headers, one style allowe
     );
     assert.doesNotMatch(page, /<script|\son[a-z]+=|style="|<img|<form|<iframe|href="\/me/i, path);
     assert.match(page, /Rising Sun, 95 W\. Court St, Doylestown, PA 18901/, path);
+    // A draft or a point still open is never served.
+    assert.doesNotMatch(page, /<mark|DRAFT|OPEN:/, path);
   }
   const root = await (await fetch(`${url}/`)).text();
   assert.match(root, /href="\/privacy"/);
