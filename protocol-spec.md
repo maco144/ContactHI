@@ -868,12 +868,29 @@ Uses a carrier SMS API. SMS payloads are plain text only.
 
 ### 8.7 Webhook Channel Adapter
 
-POSTs the full CHI/1.0 envelope as the request body to the registered URL.
+POSTs to the `webhook_url` of the recipient's preference record (§5.2), with `Content-Type: application/json`, `X-Chi-Message-ID` and `X-Chi-Version: 1.0`. The body is:
 
-- Content-Type: `application/json`
-- Includes `X-CHI-Signature` header: HMAC-SHA256 of the body using a shared secret configured during webhook registration.
-- Expects HTTP 2xx response within 30 seconds.
-- A non-2xx response counts as a failed channel; it is not retried (Section 7.6).
+```json
+{
+  "chi_version": "1.0",
+  "message_id": "…", "sender_did": "…", "sender_type": "…", "intent": "…",
+  "payload_type": "…", "payload": "…", "created_at": 1767052800000,
+  "envelope": { "…": "the envelope exactly as the sender signed it, signature included" }
+}
+```
+
+`envelope` is the complete envelope as the router received it: `recipient_did` as the sender wrote it, `ttl_seconds`, `priority` and `signature` included. The other fields are copies of envelope fields, kept for receivers written before `envelope` was added; they are not signed on their own and a receiver MUST NOT trust them. Because `payload` appears twice, a body can be about twice the size of the envelope, so a receiver SHOULD accept bodies up to 2 MB.
+
+There is no shared secret: anyone who knows the URL can POST to it. A receiver MUST check, before acting on a delivery:
+
+1. `envelope.signature` is valid by the key in `envelope.sender_did` (§6.6).
+2. `envelope.recipient_did` names the receiver's own key, in any spelling of §4.1.
+3. `envelope.created_at` is recent (the SDK's default is 10 minutes, since a router accepts a message up to 5 minutes old and delivers it at once) and the TTL has not passed.
+
+A valid delivery can be posted again by anyone who saw it, so a receiver SHOULD remember the `message_id`s it handled for as long as it accepts them and drop repeats. The SDK's `verifyWebhook` does checks 1–3 offline. A valid signature shows what the sender sent, not that a router delivered it.
+
+- The URL MUST be `https://`. The router resolves the name once and refuses it if any address is not public (§11.5), connects to that checked address with TLS still checked against the name, and follows no redirect.
+- The router waits at most 10 seconds, DNS included, and does not read the answer's body. Only a 2xx counts as delivered; anything else is a failed channel and is not retried (Section 7.6).
 
 ---
 

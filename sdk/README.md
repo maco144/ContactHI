@@ -356,6 +356,30 @@ if (validateEnvelope(unknown_data)) {
 isExpired(envelope)  // false if within TTL
 ```
 
+## Receiving a Webhook
+
+A recipient whose rule lists `webhook` gets each message as a POST to its `webhook_url`. The body carries `envelope`, the message exactly as the sender signed it. Anyone who knows the URL can post to it, so check the body with `verifyWebhook` and use only what it returns:
+
+```typescript
+import express from 'express'
+import { verifyWebhook } from '@contacthi/sdk'
+
+const MY_DID = 'did:chi:<your public key>'
+const handled = new Set<string>() // keep ids at least as long as max_age_ms
+
+const app = express()
+app.post('/chi', express.json({ limit: '2mb' }), async (req, res) => {
+  const envelope = await verifyWebhook(req.body, { recipient_did: MY_DID })
+  if (!envelope) return res.sendStatus(400) // forged, changed, for someone else, or too old
+  if (handled.has(envelope.message_id)) return res.sendStatus(200) // a repeat
+  handled.add(envelope.message_id)
+  console.log(envelope.sender_did, envelope.intent, envelope.payload)
+  res.sendStatus(200)
+})
+```
+
+It checks the sender's signature, that `recipient_did` is your key (any spelling), and that `created_at` is at most `max_age_ms` old (default 10 minutes) and the TTL has not passed. It makes no network request and does not prove that a router delivered the message. The flat fields next to `envelope` (`message_id`, `payload`, …) are unsigned copies for older receivers.
+
 ---
 
 ## Error Handling

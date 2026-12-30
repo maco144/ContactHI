@@ -350,10 +350,10 @@ export function validateEnvelope(envelope: unknown): envelope is ChiEnvelope {
 /**
  * Check whether a CHI message envelope is expired (TTL elapsed).
  */
-export function isExpired(envelope: ChiEnvelope): boolean {
+export function isExpired(envelope: ChiEnvelope, now: number = Date.now()): boolean {
   const created = envelope.created_at
   if (typeof created !== 'number' || Number.isNaN(created)) return true
-  return Date.now() > created + envelope.ttl_seconds * 1000
+  return now > created + envelope.ttl_seconds * 1000
 }
 
 // ---------------------------------------------------------------------------
