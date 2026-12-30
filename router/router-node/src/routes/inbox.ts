@@ -1,6 +1,6 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { unavailable, verifySignedRequest } from '../middleware/signedRequest';
-import { listInbox, markInboxRead } from '../services/spacetime';
+import { deleteMessage, listInbox, markInboxRead } from '../services/spacetime';
 
 /**
  * A recipient reads its own agent inbox (spec §7.3). Every request is a flat
@@ -40,19 +40,37 @@ inboxRouter.post(
   }
 );
 
+const messageIdField = requireField(
+  ({ message_id }) => typeof message_id === 'string' && message_id !== '',
+  'message_id is required and must be a string.'
+);
+
 /** POST /v1/inbox/read: mark one message read. */
 inboxRouter.post(
   '/read',
-  requireField(
-    ({ message_id }) => typeof message_id === 'string' && message_id !== '',
-    'message_id is required and must be a string.'
-  ),
+  messageIdField,
   verifySignedRequest('inbox.read', 'recipient_did'),
   async (req: Request, res: Response) => {
     const { recipient_did, message_id } = req.body;
     try {
       const found = await markInboxRead(recipient_did, message_id);
       return found ? res.status(200).json({ message_id, read: true }) : notFound(res, message_id);
+    } catch (err) {
+      return unavailable(res, err, 'inbox');
+    }
+  }
+);
+
+/** POST /v1/inbox/delete: delete one message to this recipient, also one not in the inbox. */
+inboxRouter.post(
+  '/delete',
+  messageIdField,
+  verifySignedRequest('inbox.delete', 'recipient_did'),
+  async (req: Request, res: Response) => {
+    const { recipient_did, message_id } = req.body;
+    try {
+      const found = await deleteMessage(recipient_did, message_id);
+      return found ? res.status(200).json({ message_id, deleted: true }) : notFound(res, message_id);
     } catch (err) {
       return unavailable(res, err, 'inbox');
     }
