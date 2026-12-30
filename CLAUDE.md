@@ -208,7 +208,9 @@ Router tries channels in the order declared in the recipient's preference rules.
 `/v1/check-permission` takes `{sender_did, sender_type, recipient_did, intent}` and
 answers `{allowed, allowed_channels}`, plus `reason: 'PERMISSION_DENIED'` on every refusal.
 It is unsigned, so it never says why or gives numbers: no record, blocklist, rule, time window,
-rate limit and allowance all read the same. A sender at its ceiling comes back `allowed: false`
+rate limit and allowance all read the same. They also take the same work: every request whose
+recipient holds a key reads the record (a missing one checks a decoy signature), counts the rate
+limit and, when on, reads the allowance, so timing does not tell them apart. A sender at its ceiling comes back `allowed: false`
 — saying otherwise here only to refuse at `/v1/send` is the worse answer.
 
 `/v1/inbox/*` (`routes/inbox.ts`) takes requests signed by the key in `recipient_did`, with an
@@ -368,7 +370,7 @@ The form on chi.contact posts to `/api/contact`, which the web server passes to 
 - `scripts/test-spacetime.sh` runs the module and the router against a throwaway local
   engine: caller checks on every reducer and procedure, table access, send → status → inbox. Run it when you
   change either side; a new reducer or procedure must be added to its `CALLS` or `PROCEDURES` list or it fails
-- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 111 tests; `tsconfig.test.json` type-checks `src/` and `tests/` first):
+- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 112 tests; `tsconfig.test.json` type-checks `src/` and `tests/` first):
   `consent.test.ts` runs a real router process against a fake SpacetimeDB (`fakeSpacetime.ts`);
   `preferences.test.ts` checks registration and the meaning of every rule;
   `send.test.ts` checks sender signatures on `/v1/send` with envelopes from the SDK;

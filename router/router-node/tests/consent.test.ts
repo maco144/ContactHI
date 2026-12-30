@@ -179,15 +179,29 @@ test('check-permission tells nobody why a sender is refused, signed or not', asy
   const question = { sender_did: sender, sender_type: 'AA', recipient_did: reader, intent: 'inform.test' };
   // Signed by another key (the recipient's), or by the sender itself: neither changes the answer.
   const askers = async () => [question, await signObject(question, READER_KEY), await signObject(question, KEY)];
-  const answers = async () => Promise.all((await askers()).map((q) => post(`${own}/v1/check-permission`, q)));
+  // One at a time, so that each answer's database calls can be told apart.
+  const answers = async () => {
+    const all = [];
+    for (const q of await askers()) {
+      db.calls = [];
+      all.push({ ...(await post(`${own}/v1/check-permission`, q)), calls: db.calls });
+    }
+    return all;
+  };
+  // Every answer, refused or not, asks the database the same: an answer that took a
+  // call more or less than another would tell the cause by how long it took.
+  const SAME_WORK = ['get_preferences', 'count_messages_since'];
   const refusedFor = async (why: string) => {
-    for (const answer of await answers()) assert.deepEqual([answer.status, answer.body], [200, REFUSED], why);
+    for (const answer of await answers()) {
+      assert.deepEqual([answer.status, answer.body, answer.calls], [200, REFUSED, SAME_WORK], why);
+    }
   };
 
   await refusedFor('unknown recipient');
   await register({ ...ALLOW_AA, rules: [{ ...ALLOW_AA.rules[0], rate_limit: { count: 5, period_seconds: 60 } }] });
   for (const answer of await answers()) {
     assert.deepEqual(answer.body, { allowed: true, allowed_channels: ['agent-inbox'] }, 'no rate_limit numbers');
+    assert.deepEqual(answer.calls, SAME_WORK);
   }
   await register({ ...ALLOW_AA, rules: [{ ...ALLOW_AA.rules[0], sender_type: 'LM' }] });
   await refusedFor('no rule matches');
@@ -438,8 +452,16 @@ test('allowances on: delivered messages count per sender and plan, recipients ar
   assert.deepEqual([(await sendVia('once')).status, (await sendVia()).status], [503, 503], 'no repeat check, no answer');
   db.broken = {};
   db.messages.clear();
-  const check = await checkVia();
-  assert.deepEqual(check.body, REFUSED);
+  const work = async () => {
+    db.calls = [];
+    assert.deepEqual((await checkVia()).body, REFUSED);
+    return [...db.calls];
+  };
+  const atAllowance = await work();
+  assert.deepEqual(atAllowance, ['get_preferences', 'count_messages_since', 'sender_month']);
+  await register({ ...ALLOW_AA, blocklist: [sender] });
+  assert.deepEqual(await work(), atAllowance, 'a refusal by the rules asks the allowance too');
+  await register(ALLOW_AA);
   const refused = await sendVia();
   assert.deepEqual([refused.status, refused.body.error, refused.body.allowance], [429, 'ALLOWANCE_EXCEEDED', 1_000]);
   assert.equal(refused.headers.get('retry-after'), String(refused.body.retry_after));
