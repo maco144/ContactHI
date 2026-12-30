@@ -181,7 +181,8 @@ sendRouter.post('/', validateEnvelope, verifySender, async (req: Request, res: R
   const deliveryResult = await deliver(
     permission.allowed_channels as Channel[],
     { webhook_url: permission.webhook_url },
-    message
+    message,
+    envelope
   );
 
   // ------------------------------------------------------------------
