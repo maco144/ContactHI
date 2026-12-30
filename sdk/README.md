@@ -451,7 +451,6 @@ try {
 npm install
 npm run build   # compile TypeScript → dist/
 npm test        # run jest test suite
-npm run lint    # ESLint
 ```
 
 ---

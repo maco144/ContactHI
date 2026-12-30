@@ -75,7 +75,6 @@ cd sdk
 npm install
 npm run build          # tsc compile to dist/
 npm test               # jest
-npm run lint           # eslint
 ```
 
 ---
@@ -216,6 +215,10 @@ worse answer.
 `action`, the `router` it is meant for (`NODE_ENDPOINT_URL`) and a `created_at` within 5 minutes. Each works once: the module keeps used signatures
 in `used_requests`, because routers are stateless. Only `did:chi:<public key>` recipients can
 read; an old `did:chi:cosmos1…` recipient holds no Ed25519 key.
+
+Every answer carries HSTS, `nosniff` and a `default-src 'none'` CSP, and no `X-Powered-By`
+(`middleware/securityHeaders.ts`, installed first). `/` (`routes/root.ts`, its style allowed by hash) and
+`/me` set their own CSP.
 
 `/v1/health` reports `registry.consent_enforcement` as `router` only if the latest preference lookup
 succeeded within 5 minutes, else `unverified`.
@@ -365,7 +368,7 @@ The form on chi.contact posts to `/api/contact`, which the web server passes to 
 - `scripts/test-spacetime.sh` runs the module and the router against a throwaway local
   engine: caller checks on every reducer and procedure, table access, send → status → inbox. Run it when you
   change either side; a new reducer or procedure must be added to its `CALLS` or `PROCEDURES` list or it fails
-- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 110 tests; `tsconfig.test.json` type-checks `src/` and `tests/` first):
+- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 111 tests; `tsconfig.test.json` type-checks `src/` and `tests/` first):
   `consent.test.ts` runs a real router process against a fake SpacetimeDB (`fakeSpacetime.ts`);
   `preferences.test.ts` checks registration and the meaning of every rule;
   `send.test.ts` checks sender signatures on `/v1/send` with envelopes from the SDK;
