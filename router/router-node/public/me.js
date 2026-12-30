@@ -410,8 +410,8 @@
       dropMessage(m.message_id);
       const next = li.nextElementSibling || li.previousElementSibling;
       li.remove();
-      (next ? next.querySelector('.delete') : $('refresh')).focus();
       say($('refresh'), 'Message deleted for good.', true);
+      ((next && next.querySelector('.delete')) || $('refresh')).focus();
     });
   }
 
