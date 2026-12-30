@@ -78,7 +78,7 @@ const PRIVACY = page('Privacy', 'PRIVACY · DRAFT', `
     <li><b>Your rules:</b> until you replace them with newer signed rules or delete your address.</li>
     <li><b>Used request signatures:</b> about one hour.</li>
     <li><b>Monthly counts per sender and deleted addresses:</b> they stay.</li>
-    <li><b>Logs:</b> not kept for a set time. The router's logs are rotated by size, at most 3 files of 100 MB each, so older lines are dropped as new ones come in, and they are removed when the router's container is replaced. They hold no IP addresses.</li>
+    <li><b>Logs:</b> not kept for a set time. The router's logs are rotated by size, at most 3 files of 100 MB each, so older lines are dropped as new ones come in, and they are removed when the router's container is replaced. They hold no IP address of anyone who connects to the router.</li>
     <li><b>Backups:</b> today the server's copies in another place are kept in a shared archive with no end date, so what you delete can stay in such a copy. A separate encrypted backup of this database is being set up. <mark>OPEN: how long backups are kept, once that backup is in place.</mark></li>
   </ul>
 
