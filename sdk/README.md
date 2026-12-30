@@ -378,7 +378,16 @@ app.post('/chi', express.json({ limit: '2mb' }), async (req, res) => {
 })
 ```
 
-It checks the sender's signature, that `recipient_did` is your key (any spelling), and that `created_at` is at most `max_age_ms` old (default 10 minutes) and the TTL has not passed. It makes no network request and does not prove that a router delivered the message. The flat fields next to `envelope` (`message_id`, `payload`, …) are unsigned copies for older receivers.
+It checks the sender's signature, that `recipient_did` is your key (any spelling), and that `created_at` is at most `max_age_ms` old (default 10 minutes) and the TTL has not passed. It makes no network request. The flat fields next to `envelope` (`message_id`, `payload`, …) are unsigned copies for older receivers.
+
+On its own it does not prove that a router delivered the message: a sender that knows your URL can post to it directly. A router with a receipt key adds `receipt`, its signed delivery receipt (spec §7.8). Pass that router's receipt DID, from `registry.receipt_did` in its `/v1/health`, and a body without a valid webhook receipt from it is refused:
+
+```typescript
+const ROUTER_DID = 'did:chi:<router receipt key>' // from /v1/health, at a time you trust it
+const envelope = await verifyWebhook(req.body, { recipient_did: MY_DID, router_did: ROUTER_DID })
+```
+
+Only do this with a router that issues receipts: from one without a receipt key, every delivery would be refused. The receipt shows what the router decided, not that you consented.
 
 ---
 

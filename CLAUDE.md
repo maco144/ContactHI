@@ -102,6 +102,9 @@ npm test               # jest
 - The webhook body keeps its old flat fields and adds `envelope`, the envelope exactly as the sender
   signed it (`recipient_did` as written), so `deliver()` gets both. Receivers check it with the SDK's
   `verifyWebhook` (signature, recipient, age); there is no shared secret (spec §8.7)
+- With `ROUTER_RECEIPT_KEY` the webhook body also carries `receipt` (channel `webhook`, made before the POST;
+  `/v1/send` answers with the same one). `verifyWebhook` with `router_did` refuses a body without a valid one,
+  so a sender cannot post to the URL past the router
 
 ### Delivery receipts (services/receipt.ts, sdk/src/receipt.ts)
 - A delivered `/v1/send` answer carries a `receipt` signed with `ROUTER_RECEIPT_KEY`: envelope hash,
@@ -370,7 +373,7 @@ The form on chi.contact posts to `/api/contact`, which the web server passes to 
 
 ## Testing Philosophy
 
-- SDK tests live in `sdk/tests/` and use Jest + ts-jest (121 tests)
+- SDK tests live in `sdk/tests/` and use Jest + ts-jest (124 tests)
 - Module unit tests: `cargo test` in `router/spacetimedb-module` (5 tests: expiry, repair, deletion, month)
 - Contract tests live in `contracts/src/tests.rs`, run with `cargo test` (31 tests)
 - ⚠️ **`cargo test` on zero tests prints `test result: ok`.** The contract had no
@@ -383,7 +386,7 @@ The form on chi.contact posts to `/api/contact`, which the web server passes to 
 - `scripts/test-spacetime.sh` runs the module and the router against a throwaway local
   engine: caller checks on every reducer and procedure, table access, send → status → inbox. Run it when you
   change either side; a new reducer or procedure must be added to its `CALLS` or `PROCEDURES` list or it fails
-- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 122 tests; `tsconfig.test.json` type-checks `src/` and `tests/` first):
+- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 123 tests; `tsconfig.test.json` type-checks `src/` and `tests/` first):
   `consent.test.ts` runs a real router process against a fake SpacetimeDB (`fakeSpacetime.ts`);
   `preferences.test.ts` checks registration and the meaning of every rule;
   `send.test.ts` checks sender signatures on `/v1/send` with envelopes from the SDK;
@@ -391,7 +394,7 @@ The form on chi.contact posts to `/api/contact`, which the web server passes to 
   `cache.test.ts` checks that `TtlCache` stays at its cap;
   `nullcone.test.ts` checks how long and how many threat-feed answers are remembered;
   `inbox.test.ts` checks who may read an inbox, also through the SDK;
-  `webhook.test.ts` checks which webhook addresses are refused and that the SDK's `verifyWebhook` accepts a real delivery (TLS fixture in `tests/fixtures/`);
+  `webhook.test.ts` checks which webhook addresses are refused and that the SDK's `verifyWebhook` accepts a real delivery and checks its receipt (TLS fixture in `tests/fixtures/`, key in `tests/receiptKey.ts`);
   `receipt.test.ts` checks delivery receipts with the SDK's `verifyReceipt`;
   `me.test.ts` runs the `/me` page's own `public/chi.js`: key, rule, message, read;
   `mePage.test.ts` runs `/me` in headless Chromium at 390 px (`tests/browser.ts`, DevTools protocol, no package;

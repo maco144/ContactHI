@@ -182,7 +182,9 @@ sendRouter.post('/', validateEnvelope, verifySender, async (req: Request, res: R
     permission.allowed_channels as Channel[],
     { webhook_url: permission.webhook_url },
     message,
-    envelope
+    envelope,
+    // Over the envelope as the sender signed it, so the sender and a webhook receiver can check the hash.
+    (channel) => issueReceipt(envelope, permission, channel)
   );
 
   // ------------------------------------------------------------------
@@ -219,8 +221,8 @@ sendRouter.post('/', validateEnvelope, verifySender, async (req: Request, res: R
   // Step 11: Return result
   // ------------------------------------------------------------------
   if (deliveryResult.success) {
-    // Over the envelope as the sender signed it, so the sender can check the hash.
-    const receipt = issueReceipt(envelope, permission, deliveryResult.channel);
+    // A webhook delivery already carried its receipt; the sender gets the same one.
+    const receipt = deliveryResult.receipt ?? issueReceipt(envelope, permission, deliveryResult.channel);
     return res.status(202).json({
       message_id,
       status: 'delivered',

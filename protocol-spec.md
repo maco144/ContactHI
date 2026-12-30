@@ -779,7 +779,7 @@ Routers MUST NOT store message content. The envelope payload is held in memory o
 
 ### 7.8 Delivery Receipts
 
-When a router delivered a message (`status: "delivered"`) and has a receipt key, the `/v1/send` answer carries a `receipt` that the router signed with that key. A refused message, and one whose delivery failed, gets none.
+When a router delivered a message (`status: "delivered"`) and has a receipt key, the `/v1/send` answer carries a `receipt` that the router signed with that key. A refused message, and one whose delivery failed, gets none. A webhook delivery carries the same receipt in its body (§8.7), with `channel` `webhook`, and the `/v1/send` answer gives that one.
 
 ```json
 {
@@ -886,7 +886,8 @@ POSTs to the `webhook_url` of the recipient's preference record (§5.2), with `C
   "chi_version": "1.0",
   "message_id": "…", "sender_did": "…", "sender_type": "…", "intent": "…",
   "payload_type": "…", "payload": "…", "created_at": 1767052800000,
-  "envelope": { "…": "the envelope exactly as the sender signed it, signature included" }
+  "envelope": { "…": "the envelope exactly as the sender signed it, signature included" },
+  "receipt": { "…": "the router's delivery receipt (§7.8), only from a router with a receipt key" }
 }
 ```
 
@@ -898,7 +899,13 @@ There is no shared secret: anyone who knows the URL can POST to it. A receiver M
 2. `envelope.recipient_did` names the receiver's own key, in any spelling of §4.1.
 3. `envelope.created_at` is recent (the SDK's default is 10 minutes, since a router accepts a message up to 5 minutes old and delivers it at once) and the TTL has not passed.
 
-A valid delivery can be posted again by anyone who saw it, so a receiver SHOULD remember the `message_id`s it handled for as long as it accepts them and drop repeats. The SDK's `verifyWebhook` does checks 1–3 offline. A valid signature shows what the sender sent, not that a router delivered it.
+A valid delivery can be posted again by anyone who saw it, so a receiver SHOULD remember the `message_id`s it handled for as long as it accepts them and drop repeats. The SDK's `verifyWebhook` does checks 1–3 offline. A valid signature shows what the sender sent, not that a router delivered it: a sender the recipient's rules refuse can still POST to a URL it knows.
+
+A router with a receipt key (§7.8) adds `receipt`, signed before the POST, with `channel` `webhook`. A receiver that knows the router's receipt DID (`registry.receipt_did` in `/v1/health`) SHOULD also check:
+
+4. `receipt` is signed by that DID, has `channel` `webhook`, and its `message_id`, `recipient_did` and `envelope_hash` are those of `envelope`.
+
+and refuse a body without one. Then a sender cannot reach the receiver past the router. `verifyWebhook` does check 4 when given `router_did`. Like any receipt, it shows what the router decided, not that the recipient consented. A router without a receipt key sends no `receipt`, so a receiver of such a router cannot do check 4.
 
 - The URL MUST be `https://`. The router resolves the name once and refuses it if any address is not public (§11.5), connects to that checked address with TLS still checked against the name, and follows no redirect.
 - The router waits at most 10 seconds, DNS included, and does not read the answer's body. Only a 2xx counts as delivered; anything else is a failed channel and is not retried (Section 7.6).
