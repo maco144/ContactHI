@@ -1,6 +1,7 @@
 # Releasing @contacthi/sdk
 
-`package.json` is set up for npm: `files` ships `dist/`, `README.md` and `LICENSE.md`;
+`package.json` is set up for npm: `files` ships `dist/` without source maps (they point at
+`src/`, which is not shipped), `README.md` and `LICENSE.md`;
 `prepack` deletes `dist/` and builds it again, so a stale file cannot be shipped;
 `publishConfig.access` is `public`, which a scoped package needs on its first publish.
 
@@ -17,11 +18,11 @@
   cd ../router/router-node && npm ci && npm test
   ```
 
-  The router suite includes `tests/packedSdk.test.ts`: it runs `npm pack` here, installs the
+  The router suite includes `tests/packedSdk.test.ts`: it runs `npm pack` on a copy of this folder, installs the
   tarball in an empty folder and runs this README's quick start from an ES module, a CommonJS
   file and TypeScript against the router's routes. It is the check that what npm gets works.
 - `npm pack --dry-run` lists what will be uploaded: `dist/`, `README.md`, `LICENSE.md`,
-  `package.json`, nothing else.
+  `package.json`, nothing else (no `.map` files).
 
 ## Publish
 
@@ -72,11 +73,12 @@ cd /path/to/your-project &amp;&amp; npm install /path/to/ContactHI/sdk</code></p
 with
 
 ```html
-  <p>Node.js 20.19 or newer:</p>
+  <p>Node.js 20.19 or newer on 20.x, or 22.12 or newer:</p>
   <pre><code>npm install @contacthi/sdk</code></pre>
 ```
 
-The page goes live when the change is merged. The README on npmjs.com changes only with the
+The README's `## Installation` section already says `npm install @contacthi/sdk`; it is right
+from then on. The page goes live when the change is merged. The README on npmjs.com changes only with the
 next published version, so the first version shows "build from source" there; publish a patch
 version after the switch if that matters.
 
@@ -85,6 +87,9 @@ version after the switch if that matters.
 `engines` is `^20.19.0 || >=22.12.0`. The SDK is compiled to CommonJS and `@noble/ed25519`
 2.x is an ES module only, so loading the SDK needs `require()` of ES modules, which Node has
 without a flag from 20.19 and 22.12. On older versions the import fails with `ERR_REQUIRE_ESM`.
+
+`exports` makes `@contacthi/sdk` and `@contacthi/sdk/package.json` the only import paths;
+everything public is exported from the package root.
 
 ## Links in the README
 

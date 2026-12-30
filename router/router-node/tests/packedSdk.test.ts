@@ -8,7 +8,7 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createServer, Server } from 'node:http';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -41,12 +41,12 @@ function swap(code: string, from: string, to: string, times = 1): string {
 
 /** Run `file` with node in the installed folder: it prints `delivered`, and one message reached the inbox. */
 async function delivers(file: string): Promise<void> {
-  const before = db.inbox.length;
+  const earlier = db.inbox.length;
   const { stdout } = await run(process.execPath, [file], {
     cwd: app, env: { PATH: process.env.PATH, CHI_PRIVATE_KEY: KEY },
   });
   assert.equal(stdout, 'delivered\n');
-  assert.equal(db.inbox.length, before + 1);
+  assert.equal(db.inbox.length, earlier + 1);
   assert.equal(db.inbox.at(-1)![2], await didFromPrivateKey(KEY), 'sent with the key in CHI_PRIVATE_KEY');
 }
 
@@ -74,7 +74,11 @@ before(async () => {
   dir = await mkdtemp(path.join(tmpdir(), 'chi-packed-sdk-'));
   app = path.join(dir, 'app');
   await mkdir(app);
-  const sdk = await pack(SDK);
+  // Packed from a copy: prepack rebuilds dist/, which must not touch the checkout.
+  const copy = path.join(dir, 'sdk');
+  await cp(SDK, copy, { recursive: true, filter: (from) => !/[\\/](node_modules|dist)$/.test(from) });
+  await symlink(path.join(SDK, 'node_modules'), path.join(copy, 'node_modules'));
+  const sdk = await pack(copy);
   const noble = await pack(path.join(SDK, 'node_modules/@noble/ed25519'), '--ignore-scripts');
   await writeFile(path.join(app, 'package.json'), '{ "name": "quick-start", "private": true }\n');
   await run('npm', ['install', '--offline', '--no-audit', '--no-fund', sdk, noble], { cwd: app });
@@ -92,14 +96,15 @@ after(async () => {
   if (dir) await rm(dir, { recursive: true, force: true });
 });
 
-test('the tarball holds the build and the README, not the sources or tests', async () => {
+test('the tarball holds the build and the README, not the sources, tests or source maps', async () => {
   const { stdout } = await run('npm', ['ls', '--json', '--all'], { cwd: app });
-  assert.equal(JSON.parse(stdout).dependencies['@contacthi/sdk'].version, '0.1.0');
+  const { version } = JSON.parse(await readFile(path.join(SDK, 'package.json'), 'utf8'));
+  assert.equal(JSON.parse(stdout).dependencies['@contacthi/sdk'].version, version);
   const installed = path.join(app, 'node_modules/@contacthi/sdk');
   for (const file of ['dist/index.js', 'dist/index.d.ts', 'README.md', 'LICENSE.md', 'package.json']) {
     await assert.doesNotReject(readFile(path.join(installed, file)), file);
   }
-  for (const file of ['src/index.ts', 'tests/setup.ts', 'tsconfig.json']) {
+  for (const file of ['src/index.ts', 'tests/setup.ts', 'tsconfig.json', 'dist/index.js.map', 'RELEASING.md']) {
     await assert.rejects(readFile(path.join(installed, file)), file);
   }
 });
