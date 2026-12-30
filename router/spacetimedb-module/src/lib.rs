@@ -623,8 +623,8 @@ pub fn write_agent_inbox(
 /// Only a message that was never delivered can expire (spec §7.4): an ack
 /// that is `delivered`, `read`, `responded` or `failed` keeps its status.
 fn expires(status: &str, expires_at: Option<u64>, now: u64) -> bool {
-    // No message row: the recipient deleted it, so nothing is left to deliver.
-    status == "pending" && expires_at.map_or(true, |at| at < now)
+    // A pending message cannot be deleted, so it always has a row.
+    status == "pending" && expires_at.map_or(false, |at| at < now)
 }
 
 /// The ack before `expire_messages` wrongly turned it from `delivered` into
@@ -881,8 +881,13 @@ fn newer_than_deletion(deleted: Option<DeletedRecipient>, created_at: u64) -> bo
 }
 
 /// Delete one message to `recipient_did`: its record, inbox entry and thread
-/// link. The ack stays (see `Ack`). `false` means it has no such message.
+/// link. The ack stays (see `Ack`). `false` means it has no such message, or
+/// one still being delivered: its ack is `pending`. Deleting that one would let
+/// the delivery land in the inbox again, and `update_ack` count no delivery.
 fn delete_one(tx: &ReducerContext, recipient_did: &str, message_id: &String) -> bool {
+    if tx.db.acks().message_id().find(message_id).map_or(false, |a| a.status == "pending") {
+        return false;
+    }
     let message = tx.db.messages().message_id().find(message_id).filter(|m| m.recipient_did == recipient_did);
     let entry = tx.db.agent_inbox().message_id().find(message_id).filter(|e| e.recipient_did == recipient_did);
     if message.is_none() && entry.is_none() {
@@ -907,30 +912,34 @@ pub fn delete_message(ctx: &mut ProcedureContext, recipient_did: String, message
 /// refuses every sender as if it never registered, and every message to it with
 /// its inbox entry and thread link. Kept: the acks (see `Ack`), the sender's
 /// `sender_usage` (it counts what the sender sent, not to whom), messages this
-/// DID sent to others (they belong to those inboxes), and a `deleted_recipients`
-/// row. `requested_at` is the signed request's `created_at`. Returns the number
-/// of messages deleted.
+/// DID sent to others (they belong to those inboxes), a message still being
+/// delivered (see `delete_one`), and a `deleted_recipients` row. `requested_at`
+/// is the signed request's `created_at`. Returns the number of messages deleted.
 #[spacetimedb::procedure]
 pub fn delete_recipient(ctx: &mut ProcedureContext, recipient_did: String, requested_at: u64) -> Result<u64, String> {
     ctx.try_with_tx(|tx| {
         require_router(tx)?;
-        let stored = tx.db.preferences().recipient_did().find(&recipient_did).map_or(0, |p| p.created_at);
-        let deleted_at = now_ms(tx).max(requested_at).max(stored);
-        tx.db.preferences().recipient_did().delete(&recipient_did);
-        let row = DeletedRecipient { recipient_did: recipient_did.clone(), deleted_at };
-        match tx.db.deleted_recipients().recipient_did().find(&recipient_did) {
-            Some(_) => tx.db.deleted_recipients().recipient_did().update(row),
-            None => tx.db.deleted_recipients().insert(row),
-        };
+        // By the recipient's clock, not this one: a record it signs after the
+        // request is newer than both, also when its clock is behind ours.
+        let stored = tx.db.preferences().recipient_did().find(&recipient_did).map(|p| p.created_at);
+        let earlier = tx.db.deleted_recipients().recipient_did().find(&recipient_did);
+        // Without a record there is nothing to bring back, and no row is written.
+        if stored.is_some() || earlier.is_some() {
+            let deleted_at = requested_at.max(stored.unwrap_or(0)).max(earlier.as_ref().map_or(0, |d| d.deleted_at));
+            tx.db.preferences().recipient_did().delete(&recipient_did);
+            let row = DeletedRecipient { recipient_did: recipient_did.clone(), deleted_at };
+            match earlier {
+                Some(_) => tx.db.deleted_recipients().recipient_did().update(row),
+                None => tx.db.deleted_recipients().insert(row),
+            };
+        }
 
+        // `by_sender` starts with recipient_did, so this prefix is every message *to* it.
         let mut ids: Vec<String> = tx.db.messages().by_sender().filter(&recipient_did).map(|m| m.message_id).collect();
         ids.extend(tx.db.agent_inbox().in_order().filter(&recipient_did).map(|e| e.message_id));
         ids.sort();
         ids.dedup();
-        for id in &ids {
-            delete_one(tx, &recipient_did, id);
-        }
-        Ok(ids.len() as u64)
+        Ok(ids.iter().filter(|id| delete_one(tx, &recipient_did, id)).count() as u64)
     })
 }
 
@@ -963,8 +972,7 @@ mod tests {
         assert!(expires("pending", Some(10), 20));
         assert!(!expires("pending", Some(20), 20));
         assert!(!expires("pending", Some(30), 20));
-        // Deleted by the recipient before it was delivered.
-        assert!(expires("pending", None, 20));
+        assert!(!expires("pending", None, 20));
     }
 
     #[test]

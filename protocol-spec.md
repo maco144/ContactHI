@@ -661,10 +661,10 @@ For `inbox.read`: `{"message_id": "<uuid>", "read": true}`, or 404 `MESSAGE_NOT_
 
 A recipient deletes what the router keeps for it. Both requests are signed and checked like an inbox request above, and each works once.
 
-- `"action": "inbox.delete"` with `message_id`: the router deletes that message to `recipient_did` — its `agent-inbox` entry, its stored record and its threading link — also when it was delivered on another channel. **Response (200 OK):** `{"message_id": "<uuid>", "deleted": true}`, or 404 `MESSAGE_NOT_FOUND` as for `inbox.read`.
+- `"action": "inbox.delete"` with `message_id`: the router deletes that message to `recipient_did` — its `agent-inbox` entry, its stored record and its threading link — also when it was delivered on another channel. A message whose delivery is not finished (`Accepted`) is not deleted and answers like an unknown one. **Response (200 OK):** `{"message_id": "<uuid>", "deleted": true}`, or 404 `MESSAGE_NOT_FOUND` as for `inbox.read`.
 - `"action": "recipient.delete"` with no other field: the router deletes the recipient's preference record and every message to it, as above. **Response (200 OK):** `{"recipient_did": "<did>", "deleted": true, "messages_deleted": 3}`.
 
-After `recipient.delete` the router MUST refuse senders exactly as for a recipient that never registered (`RECIPIENT_NOT_FOUND`), and MUST refuse a preference record whose `created_at` is not after the deletion (Section 5.4); a newly signed record registers the recipient again. The router keeps the DID and the time of the deletion for that.
+After `recipient.delete` the router MUST refuse senders exactly as for a recipient that never registered (`RECIPIENT_NOT_FOUND`), and MUST refuse a preference record whose `created_at` is not after both the request's `created_at` and that of the deleted record (Section 5.4); a newly signed record registers the recipient again. The router keeps the DID and the time of the deletion for that.
 
 Kept after either request: the message's ack (Section 7.4), which holds no address and no content, so its sender can still ask for its status and its `message_id` stays used; the sender's count of delivered messages (Section 10, `ALLOWANCE_EXCEEDED`), which counts what the sender sent and not to whom; and messages the same DID sent to others. A deleted message no longer counts toward its sender's rate limit for this recipient.
 

@@ -137,9 +137,12 @@ export class FakeSpacetime {
         return ok(this.deleteMessages(args[0], (id) => id === args[1]) > 0);
       case 'delete_recipient': {
         const [did, requested_at] = args;
-        const stored = this.records.get(did)?.[1] ?? 0;
-        this.records.delete(did);
-        this.deleted.set(did, Math.max(Date.now(), requested_at, stored));
+        const stored = this.records.get(did)?.[1];
+        const earlier = this.deleted.get(did);
+        if (stored !== undefined || earlier !== undefined) {
+          this.records.delete(did);
+          this.deleted.set(did, Math.max(requested_at, stored ?? 0, earlier ?? 0));
+        }
         return ok(this.deleteMessages(did, () => true));
       }
       case 'repair_delivered_acks':

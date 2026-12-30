@@ -208,6 +208,7 @@ soon() { # message_id → submit_message arguments that expire in 1.5 s
 for id in e-pending e-delivered e-failed; do check "submit $id" 200 "$(post "$ROUTER" call/submit_message "$(soon $id)")"; done
 post "$ROUTER" call/update_ack '["e-delivered","delivered",{"some":"agent-inbox"},{"none":[]}]' >/dev/null
 post "$ROUTER" call/update_ack '["e-failed","failed",{"none":[]},{"some":"CHANNEL_UNAVAILABLE"}]' >/dev/null
+check "pending, not deletable" "[0,false]" "$(post "$ROUTER" call/delete_message '["did:b","e-pending"]' >/dev/null; jq -c . "$TMP/out")"
 sleep 2
 check "the sweep runs"         200 "$(post "$ROUTER" call/expire_messages "[]")"
 check "pending expires"        "expired TTL_ELAPSED" "$(ack e-pending | jq -r '"\(.status) \(.error)"')"
