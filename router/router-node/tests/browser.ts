@@ -1,20 +1,43 @@
 /**
  * A real headless Chromium, driven over the DevTools protocol with Node's own
  * WebSocket: no package needed. CHROME names the binary; otherwise the one a
- * Playwright install left in ~/.cache/ms-playwright is used. Without either the
- * test fails and says so: it never passes without a browser.
+ * Playwright install left in ~/.cache/ms-playwright is used; otherwise a system
+ * google-chrome, google-chrome-stable, chromium or chromium-browser, in that
+ * order, on PATH or in /usr/bin. Without any of them the test fails and says so:
+ * it never passes without a browser.
  */
 import { ChildProcess, spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 
-function findChrome(): string {
-  if (process.env.CHROME) return process.env.CHROME;
-  const cache = path.join(homedir(), '.cache', 'ms-playwright');
-  for (const dir of existsSync(cache) ? readdirSync(cache).sort().reverse() : []) {
+const SYSTEM_CHROMES = ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser'];
+
+/** Where to look; the defaults are this machine, a test passes fakes. */
+export interface ChromeLookup {
+  env?: NodeJS.ProcessEnv;
+  home?: string;
+  exists?: (file: string) => boolean;
+  list?: (dir: string) => string[];
+}
+
+export function findChrome({
+  env = process.env,
+  home = homedir(),
+  exists = existsSync,
+  list = (dir) => (existsSync(dir) ? readdirSync(dir) : []),
+}: ChromeLookup = {}): string {
+  if (env.CHROME) return env.CHROME;
+  const cache = path.join(home, '.cache', 'ms-playwright');
+  for (const dir of list(cache).sort().reverse()) {
     for (const bin of ['chrome-linux64/chrome', 'chrome-linux/headless_shell', 'chrome-headless-shell-linux64/chrome-headless-shell']) {
-      if (existsSync(path.join(cache, dir, bin))) return path.join(cache, dir, bin);
+      if (exists(path.join(cache, dir, bin))) return path.join(cache, dir, bin);
+    }
+  }
+  const dirs = [...(env.PATH ?? '').split(path.delimiter).filter(Boolean), '/usr/bin'];
+  for (const name of SYSTEM_CHROMES) {
+    for (const dir of dirs) {
+      if (exists(path.join(dir, name))) return path.join(dir, name);
     }
   }
   throw new Error('No Chromium found for the browser tests: set CHROME to a Chrome or Chromium binary.');
