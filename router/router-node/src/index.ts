@@ -6,6 +6,7 @@ import { sendRouter } from './routes/send';
 import { statusRouter } from './routes/status';
 import { checkPermissionRouter } from './routes/checkPermission';
 import { inboxRouter } from './routes/inbox';
+import { recipientRouter } from './routes/recipient';
 import { preferencesRouter } from './routes/preferences';
 import { allowanceRouter } from './routes/allowance';
 import { meRouter } from './routes/me';
@@ -13,7 +14,7 @@ import { rootPage } from './routes/root';
 import { installSecurityHeaders } from './middleware/securityHeaders';
 import { installRateLimit } from './middleware/rateLimit';
 import { installJsonBody } from './middleware/jsonBody';
-import { registerNode, startHeartbeat, startExpirySweep } from './services/spacetime';
+import { registerNode, repairDeliveredAcks, startHeartbeat, startExpirySweep } from './services/spacetime';
 import { checkReceiptKey as receiptKeyDid, retiredReceiptDids } from './services/receipt';
 
 const app = express();
@@ -35,6 +36,7 @@ app.use('/v1/send', sendRouter);
 app.use('/v1/status', statusRouter);
 app.use('/v1/check-permission', checkPermissionRouter);
 app.use('/v1/inbox', inboxRouter);
+app.use('/v1/recipient', recipientRouter);
 app.use('/v1/preferences', preferencesRouter);
 // Off (the default), /me and its files are 404.
 if (config.me_page) app.use('/me', meRouter);
@@ -92,6 +94,13 @@ async function main() {
     console.log(`[startup] Registered node ${config.node_id} with SpacetimeDB`);
   } catch (err) {
     console.warn('[startup] Could not register node with SpacetimeDB (will retry on next heartbeat):', err);
+  }
+
+  // Not fatal: a module published before this reducer existed simply lacks it.
+  try {
+    await repairDeliveredAcks();
+  } catch (err) {
+    console.warn('[startup] Could not repair delivered acks:', err);
   }
 
   startHeartbeat();

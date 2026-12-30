@@ -377,11 +377,11 @@ A recipient sends its record to `POST /v1/preferences`. It replaces the whole ea
 - is malformed or has unknown fields (400 `PREFERENCES_INVALID`);
 - is not signed by the key in `recipient_did` (400 `SIGNATURE_INVALID`);
 - has a `created_at` more than 5 minutes from the router's clock (400 `REQUEST_EXPIRED`);
-- is not newer than the stored one (409 `PREFERENCES_OUTDATED`). Otherwise anyone who saw an old record could bring it back.
+- is not newer than the stored one, or, after the recipient deleted its address (Section 7.3), not newer than the deletion (409 `PREFERENCES_OUTDATED`). Otherwise anyone who saw an old record could bring it back.
 
 **Response (200 OK):** `{"recipient_did": "<did>", "created_at": 1788390000000}`
 
-To withdraw all consent, a recipient registers a record with `"default_policy": "block"` and no rules.
+To withdraw all consent, a recipient registers a record with `"default_policy": "block"` and no rules, or deletes its address (`POST /v1/recipient/delete`, Section 7.3), which also deletes its messages.
 
 ---
 
@@ -657,6 +657,17 @@ The router MUST refuse a request that:
 
 For `inbox.read`: `{"message_id": "<uuid>", "read": true}`, or 404 `MESSAGE_NOT_FOUND` when this inbox has no such message. The router MUST NOT reveal that the message is in another inbox.
 
+#### POST /v1/inbox/delete and POST /v1/recipient/delete
+
+A recipient deletes what the router keeps for it. Both requests are signed and checked like an inbox request above, and each works once.
+
+- `"action": "inbox.delete"` with `message_id`: the router deletes that message to `recipient_did` — its `agent-inbox` entry, its stored record and its threading link — also when it was delivered on another channel. **Response (200 OK):** `{"message_id": "<uuid>", "deleted": true}`, or 404 `MESSAGE_NOT_FOUND` as for `inbox.read`.
+- `"action": "recipient.delete"` with no other field: the router deletes the recipient's preference record and every message to it, as above. **Response (200 OK):** `{"recipient_did": "<did>", "deleted": true, "messages_deleted": 3}`.
+
+After `recipient.delete` the router MUST refuse senders exactly as for a recipient that never registered (`RECIPIENT_NOT_FOUND`), and MUST refuse a preference record whose `created_at` is not after the deletion (Section 5.4); a newly signed record registers the recipient again. The router keeps the DID and the time of the deletion for that.
+
+Kept after either request: the message's ack (Section 7.4), which holds no address and no content, so its sender can still ask for its status and its `message_id` stays used; the sender's count of delivered messages (Section 10, `ALLOWANCE_EXCEEDED`), which counts what the sender sent and not to whom; and messages the same DID sent to others. A deleted message no longer counts toward its sender's rate limit for this recipient.
+
 #### POST /v1/allowance
 
 Only on a router that limits senders by plan; elsewhere the route does not exist (404). A sender reads its own plan and what is left of it this calendar month (UTC). The request is signed and checked like an inbox request above, with `"action": "allowance.get"` and the key in `sender_did` instead of `recipient_did`:
@@ -743,7 +754,7 @@ Routers write to this table:
 - When delivery to a channel adapter succeeds (status: `Delivered`)
 - When the channel adapter reports a read receipt (status: `Read`)
 - When a response is received and routed back (status: `Responded`)
-- When TTL expires before delivery (status: `Expired`)
+- When TTL expires before delivery (status: `Expired`). Only a message that was never delivered expires: a `Delivered`, `Read` or `Responded` ack keeps its status after the TTL, and so does a `Failed` one.
 - When every permitted channel failed (status: `Failed`)
 
 Routers subscribe to this table to avoid duplicate delivery if a message is submitted to multiple routers.

@@ -32,6 +32,12 @@ export class FakeSpacetime {
   inboxPage = Infinity;
   /** Signatures `use_request` has seen */
   usedRequests = new Set<string>();
+  /** recipient_did → when it deleted everything, as `deleted_recipients` */
+  deleted = new Map<string, number>();
+  /** message_ids the recipient deleted: their acks stay, so the id stays used */
+  deletedIds = new Set<string>();
+  /** How often `repair_delivered_acks` ran */
+  repairs = 0;
   /** Called before each answer, to change the state between calls. */
   before?: (name: string) => void;
   /** Function name (or `sql`) → [HTTP status, body], or 'silent', instead of the normal answer. */
@@ -50,6 +56,20 @@ export class FakeSpacetime {
     res.end(answer);
   });
 
+  /** Delete the messages to `did` whose id passes `which`; answers how many. */
+  private deleteMessages(did: string, which: (id: string) => boolean): number {
+    const ids = new Set([
+      ...[...this.messages.values()].filter((m) => m[3] === did).map((m) => m[0]),
+      ...this.inbox.filter((m) => m[1] === did).map((m) => m[0]),
+    ].filter(which));
+    for (const id of ids) {
+      this.messages.delete(id);
+      this.deletedIds.add(id);
+    }
+    this.inbox = this.inbox.filter((m) => !ids.has(m[0]));
+    return ids.size;
+  }
+
   /** Messages from one sender to one recipient since `since`. */
   private count(sender: string, recipient: string, since: number): number {
     return [...this.messages.values()]
@@ -66,6 +86,7 @@ export class FakeSpacetime {
       case 'put_preferences': {
         const [did, json, created_at] = args;
         if ((this.records.get(did)?.[1] ?? 0) >= created_at) return ok(false);
+        if ((this.deleted.get(did) ?? 0) >= created_at) return ok(false);
         this.records.set(did, [json, created_at]);
         return ok(true);
       }
@@ -73,7 +94,7 @@ export class FakeSpacetime {
         return ok(this.count(args[0], args[1], args[2]));
       case 'submit_message':
       case 'submit_message_within_limit':
-        if (this.messages.has(args[0])) return [530, 'duplicate message_id'];
+        if (this.messages.has(args[0]) || this.deletedIds.has(args[0])) return [530, 'duplicate message_id'];
         if (args.length > 12 && this.count(args[1], args[3], args[13]) >= args[12]) return [530, 'rate limit exceeded'];
         this.messages.set(args[0], args);
         return [200, ''];
@@ -112,10 +133,22 @@ export class FakeSpacetime {
         if (found) this.read.add(args[1]);
         return ok(found);
       }
+      case 'delete_message':
+        return ok(this.deleteMessages(args[0], (id) => id === args[1]) > 0);
+      case 'delete_recipient': {
+        const [did, requested_at] = args;
+        const stored = this.records.get(did)?.[1] ?? 0;
+        this.records.delete(did);
+        this.deleted.set(did, Math.max(Date.now(), requested_at, stored));
+        return ok(this.deleteMessages(did, () => true));
+      }
+      case 'repair_delivered_acks':
+        this.repairs++;
+        return [200, ''];
       case 'sql': {
         // Only the acks lookup by message_id has rows: every stored message has an ack.
         const id = /^SELECT \* FROM acks WHERE message_id = '((?:[^']|'')*)'$/.exec(args[0])?.[1]?.replace(/''/g, "'");
-        const rows = id !== undefined && this.messages.has(id) ? [[id]] : [];
+        const rows = id !== undefined && (this.messages.has(id) || this.deletedIds.has(id)) ? [[id]] : [];
         return [200, JSON.stringify([{ schema: { elements: [{ name: { some: 'message_id' } }] }, rows }])];
       }
       default:

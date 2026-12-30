@@ -51,6 +51,7 @@ CALLS=( # every reducer, with well-formed arguments
   'register_node ["n","http://x"]'
   'write_agent_inbox ["x","did:b","did:a","AA","inform.x","text/plain","1",1]'
   'expire_messages []'
+  'repair_delivered_acks []'
 )
 PROCEDURES=( # every procedure; a refusal is HTTP 200 with [1, reason]
   'count_messages_since ["did:chi:a","did:chi:b",0]'
@@ -60,6 +61,8 @@ PROCEDURES=( # every procedure; a refusal is HTTP 200 with [1, reason]
   'use_request ["x"]'
   'list_inbox ["did:b",false,""]'
   'mark_inbox_read ["did:b","x"]'
+  'delete_message ["did:b","x"]'
+  'delete_recipient ["did:b",1]'
 )
 ADD="INSERT INTO authorized_routers (identity, label) VALUES ($ROUTER_ID, 'test')"
 
@@ -124,7 +127,7 @@ check "the plan is read" '{"plan":"pro","delivered":1}' "$(node -e '
 
 echo "== inbox"
 check "the reader registers" 200 "$(prefs "$TMP/reader.pem" allow "$(date +%s%3N)")"
-inbox() { # list|read, key file, recipient_did, extra fields, created_at → HTTP code, body in $TMP/out
+inbox() { # list|read|delete, key file, recipient_did, extra fields, created_at → HTTP code, body in $TMP/out
   sign_envelope "$2" "$(jq -nc --arg a "inbox.$1" --arg router "$CHI" --arg did "$3" --argjson at "${5:-$(date +%s%3N)}" --argjson extra "${4:-{\}}" \
     '{action: $a, router: $router, recipient_did: $did, created_at: $at} + $extra')" >"$TMP/request"
   resend "$1"
@@ -170,8 +173,54 @@ for i in 1 2 3 4 5; do printf '["big%s","did:chi:%064d","did:a","AA","inform.x",
 post "$ROUTER" call/list_inbox "$(printf '["did:chi:%064d",false,""]' 1)" >/dev/null
 check "a large page is cut"    "4 true" "$(jq -r '.[1][1] | "\(.[0] | length) \(.[1])"' "$TMP/out")"
 
-echo "== repeated and backdated messages"
 ack() { curl -s "$CHI/v1/status/$1"; }
+
+echo "== deletion"
+check "another DID deletes"    404 "$(inbox delete "$TMP/sender.pem" "$SENDER" '{"message_id":"in1"}')"
+check "signed by another key"  400 "$(inbox delete "$TMP/sender.pem" "$READER" '{"message_id":"in1"}')"
+check "the owner deletes in1"  200 "$(inbox delete "$K" "$READER" '{"message_id":"in1"}')"
+check "repeated delete"        409 "$(resend delete)"
+check "in1 is gone"            "200 in2 in3" "$(inbox list "$K" "$READER") $(ids)"
+post "$OWNER" sql "SELECT message_id FROM messages WHERE message_id = 'in1'" >/dev/null
+check "and its record"         0 "$(jq '.[0].rows | length' "$TMP/out")"
+check "its ack stays"          delivered "$(curl -s "$CHI/v1/status/in1" | jq -r .status)"
+check "its id stays used"      "409 DUPLICATE_MESSAGE" "$(send in1 . "$READER") $(jq -r .error "$TMP/sent")"
+new_key "$TMP/gone.pem"; GONE=$(key_did "$TMP/gone.pem") OLD_AT=$(date +%s%3N)
+check "a recipient registers"  200 "$(prefs "$TMP/gone.pem" allow "$OLD_AT")"
+check "and gets a message"     202 "$(send g1 . "$GONE")"
+sign_envelope "$TMP/gone.pem" "$(jq -nc --arg router "$CHI" --arg did "$GONE" --argjson at "$(date +%s%3N)" \
+  '{action: "recipient.delete", router: $router, recipient_did: $did, created_at: $at}')" >"$TMP/request"
+resend_all() { curl -s -o "$TMP/out" -w '%{http_code}' -X POST "$CHI/v1/recipient/delete" -H 'content-type: application/json' -d @"$TMP/request"; }
+check "it deletes everything"  "200 1" "$(resend_all) $(jq .messages_deleted "$TMP/out")"
+check "repeated"               409 "$(resend_all)"
+check "refused as unknown"     "403 RECIPIENT_NOT_FOUND" "$(send g2 . "$GONE") $(jq -r .reason "$TMP/sent")"
+check "an old record"          409 "$(prefs "$TMP/gone.pem" allow "$OLD_AT")"
+check "still refused"          "403 RECIPIENT_NOT_FOUND" "$(send g3 . "$GONE") $(jq -r .reason "$TMP/sent")"
+for t in messages agent_inbox; do
+  post "$OWNER" sql "SELECT message_id FROM $t WHERE recipient_did = '$GONE'" >/dev/null
+  check "nothing left in $t" 0 "$(jq '.[0].rows | length' "$TMP/out")"
+done
+check "a new record"           200 "$(prefs "$TMP/gone.pem" allow "$(($(date +%s%3N) + 1000))")"
+
+echo "== expiry"
+soon() { # message_id → submit_message arguments that expire in 1.5 s
+  printf '["%s","did:a","AA","did:b","inform.x",1,1,"text/plain",1,%s,"n",""]' "$1" "$(($(date +%s%3N) + 1500))"; }
+for id in e-pending e-delivered e-failed; do check "submit $id" 200 "$(post "$ROUTER" call/submit_message "$(soon $id)")"; done
+post "$ROUTER" call/update_ack '["e-delivered","delivered",{"some":"agent-inbox"},{"none":[]}]' >/dev/null
+post "$ROUTER" call/update_ack '["e-failed","failed",{"none":[]},{"some":"CHANNEL_UNAVAILABLE"}]' >/dev/null
+sleep 2
+check "the sweep runs"         200 "$(post "$ROUTER" call/expire_messages "[]")"
+check "pending expires"        "expired TTL_ELAPSED" "$(ack e-pending | jq -r '"\(.status) \(.error)"')"
+check "delivered stays"        "delivered agent-inbox" "$(ack e-delivered | jq -r '"\(.status) \(.channel_used)"')"
+check "failed stays"           failed "$(ack e-failed | jq -r .status)"
+check "an earlier sweep's mistake" 200 "$(post "$OWNER" sql "UPDATE acks SET status = 'expired' WHERE message_id = 'e-delivered'")"
+check "the repair runs"        200 "$(post "$ROUTER" call/repair_delivered_acks "[]")"
+check "delivered again"        "delivered null" "$(ack e-delivered | jq -r '"\(.status) \(.error)"')"
+check "really expired stays"   expired "$(ack e-pending | jq -r .status)"
+check "a second repair"        200 "$(post "$ROUTER" call/repair_delivered_acks "[]")"
+check "changes nothing"        "delivered expired" "$(ack e-delivered | jq -r .status) $(ack e-pending | jq -r .status)"
+
+echo "== repeated and backdated messages"
 count_since() { post "$ROUTER" call/count_messages_since "[\"$SENDER\",\"$TO\",$1]" >/dev/null; jq -c . "$TMP/out"; }
 FIRST=$(ack t1) SINCE=$(date +%s%3N)
 check "repeated ID refused" "409 DUPLICATE_MESSAGE" "$(send t1) $(jq -r .error "$TMP/sent")"
@@ -195,7 +244,7 @@ check "no ack for the refused" 3 "$(for i in $(seq 10); do curl -s -o /dev/null 
 check "repeated, limit used up" "409 DUPLICATE_MESSAGE" "$(send "${STORED%% *}" . "$LIMITED") $(jq -r .error "$TMP/sent")"
 
 echo "== table access"
-for t in messages message_threads agent_inbox used_requests preferences preference_cache authorized_routers sender_usage sender_plans; do
+for t in messages message_threads agent_inbox used_requests preferences preference_cache deleted_recipients authorized_routers sender_usage sender_plans; do
   check "$t private" 400 "$(post "$OTHER" sql "SELECT * FROM $t")"
 done
 for t in acks router_nodes; do check "$t public" 200 "$(post "$OTHER" sql "SELECT * FROM $t")"; done

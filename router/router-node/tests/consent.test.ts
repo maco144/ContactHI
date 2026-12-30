@@ -132,6 +132,7 @@ before(async () => {
 });
 beforeEach(() => {
   db.records.clear();
+  db.deleted.clear();
   db.messages.clear();
   db.inbox = [];
   db.broken = {};
@@ -145,6 +146,10 @@ after(async () => {
 
 test('health claims nothing before the first lookup', async () => {
   assert.equal(await enforcement(), 'unverified');
+});
+
+test('at startup the router puts back delivered acks that were marked expired', () => {
+  assert.equal(db.repairs, 1);
 });
 
 test('no record: 403, nothing stored', () => assertRefused('RECIPIENT_NOT_FOUND', reader));
@@ -170,6 +175,36 @@ test('signed registration: an allowed sender gets 202, others 403', async () => 
   await assertRefused('NO_MATCHING_RULE_DEFAULT_BLOCK', reader, { intent: 'collect.test' });
   await register({ ...ALLOW_AA, blocklist: [sender] }); // counts from the next message on
   await assertRefused('SENDER_GLOBALLY_BLOCKED', reader);
+});
+
+test('a deleted address refuses senders like one that never registered, and an old record cannot bring it back', async () => {
+  const client = new ChiClient({ router_url: url.replace('//127.0.0.1:', '//localhost:'), private_key: READER_KEY });
+  const old = await signPreferences(ALLOW_AA, READER_KEY);
+  await register(ALLOW_AA);
+  const delivered = await send({ sender_type: 'AA', intent: 'inform.test', recipient_did: reader });
+  assert.equal(delivered.status, 202);
+
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (input, init) => realFetch(String(input).replace('//localhost:', '//127.0.0.1:'), init);
+  try {
+    assert.deepEqual(await client.inbox.deleteEverything(), { messages_deleted: 1 });
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  await assertRefused('RECIPIENT_NOT_FOUND', reader);
+  // The sender still sees its message's status.
+  assert.equal((await fetch(`${url}/v1/status/${delivered.body.message_id}`)).status, 200);
+
+  const replayed = await post(`${url}/v1/preferences`, old);
+  assert.deepEqual([replayed.status, replayed.body.error], [409, 'PREFERENCES_OUTDATED']);
+  await assertRefused('RECIPIENT_NOT_FOUND', reader);
+  // A record made after the deletion registers again.
+  const fresh = await signObject({ ...old, created_at: Date.now() + 60_000 }, READER_KEY);
+  assert.equal((await post(`${url}/v1/preferences`, fresh)).status, 200);
+  assert.equal((await send({ sender_type: 'AA', intent: 'inform.test', recipient_did: reader })).status, 202);
+  // The deleted message's id stays used.
+  const again = await send({ sender_type: 'AA', intent: 'inform.test', recipient_did: reader }, delivered.body.message_id);
+  assert.deepEqual([again.status, again.body.error], [409, 'DUPLICATE_MESSAGE']);
 });
 
 test('check-permission tells nobody why a sender is refused, signed or not', async () => {

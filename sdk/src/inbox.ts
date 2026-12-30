@@ -2,7 +2,7 @@
  * CHI/1.0 Protocol — the agent inbox
  *
  * Messages delivered on the `agent-inbox` channel wait at the router. Only the
- * owner of the recipient DID can read them: every request is signed with its
+ * owner of the recipient DID can read or delete them: every request is signed with its
  * key, names this router, and works once (protocol-spec.md §7.3).
  */
 
@@ -44,7 +44,32 @@ export class InboxManager {
     await this._post('inbox.read', { message_id })
   }
 
-  private async _post(action: 'inbox.list' | 'inbox.read', fields: object): Promise<unknown> {
+  /**
+   * Delete one message to your DID: its text in the inbox and the router's
+   * record of it. The sender can still see that it was delivered.
+   *
+   * @throws RouterError 404 if there is no such message to your DID
+   */
+  async delete(message_id: string): Promise<void> {
+    if (!message_id) throw new ChiError('INVALID_ENVELOPE', 'message_id is required')
+    await this._post('inbox.delete', { message_id })
+  }
+
+  /**
+   * Delete everything of your DID at the router: your preference record, so
+   * every sender is refused as if you never registered, and every message to
+   * you. A record signed before this cannot bring it back; sign a new one to
+   * register again. Answers how many messages were deleted.
+   */
+  async deleteEverything(): Promise<{ messages_deleted: number }> {
+    const { messages_deleted } = (await this._post('recipient.delete', {})) as { messages_deleted: number }
+    return { messages_deleted }
+  }
+
+  private async _post(
+    action: 'inbox.list' | 'inbox.read' | 'inbox.delete' | 'recipient.delete',
+    fields: object
+  ): Promise<unknown> {
     if (!this.private_key) throw new ConfigError('private_key')
     // The router compares `router` with its own URL, so it is the one we post to.
     const request = await signRequest(
@@ -52,6 +77,6 @@ export class InboxManager {
       this.private_key,
       this.sender_did
     )
-    return postJSON(this.router_url, `/v1/inbox/${action.slice('inbox.'.length)}`, request)
+    return postJSON(this.router_url, `/v1/${action.replace('.', '/')}`, request)
   }
 }

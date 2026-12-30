@@ -386,6 +386,29 @@ export function markInboxRead(recipient_did: string, message_id: string): Promis
   return callProcedure('mark_inbox_read', [recipient_did, message_id]);
 }
 
+/** Delete one message to this recipient. False when it has no such message. */
+export function deleteMessage(recipient_did: string, message_id: string): Promise<boolean> {
+  return callProcedure('delete_message', [recipient_did, message_id]);
+}
+
+/**
+ * Delete this recipient's record and every message to it. `requested_at` is the
+ * signed request's `created_at`: no record made before it can come back.
+ * Answers how many messages were deleted.
+ */
+export function deleteRecipient(recipient_did: string, requested_at: number): Promise<number> {
+  return callProcedure('delete_recipient', [recipient_did, requested_at]);
+}
+
+/**
+ * Put back acks that an earlier `expire_messages` turned from `delivered` into
+ * `expired`. Changes nothing when there are none, so every router runs it once
+ * at startup.
+ */
+export async function repairDeliveredAcks(): Promise<void> {
+  await callFunction('repair_delivered_acks', []);
+}
+
 // ---------------------------------------------------------------------------
 // Background: periodic heartbeat to keep node registration current
 // ---------------------------------------------------------------------------
@@ -411,7 +434,7 @@ const EXPIRY_SWEEP_INTERVAL_MS = 5 * 60_000; // every five minutes
 /**
  * Run the module's `expire_messages` reducer.
  *
- * It marks TTL-elapsed acks `expired`, evicts stale preference-cache entries,
+ * It marks pending acks whose TTL elapsed `expired` (never a delivered one), evicts stale preference-cache entries,
  * and removes router nodes that have missed heartbeats for over five minutes.
  * Nothing called it before — the reducer was defined and never invoked, so
  * `send.ts`'s "ack will be reconciled by expire_messages" was never true: a
