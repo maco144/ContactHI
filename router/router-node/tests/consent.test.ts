@@ -106,7 +106,7 @@ async function assertUnavailable(): Promise<void> {
   assert.equal(db.messages.size, 0, 'nothing stored');
 }
 
-const allowPerWindow = (count: number, period_seconds = 1_000_000_000): Preferences => ({
+const allowPerWindow = (count: number, period_seconds = 90 * 86_400): Preferences => ({
   default_policy: 'block', rules: [{ ...ALLOW_AA.rules[0], rate_limit: { count, period_seconds } }],
 });
 const enforcement = async () =>

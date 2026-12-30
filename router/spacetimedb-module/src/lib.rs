@@ -35,7 +35,8 @@ pub struct AuthorizedRouter {
 #[spacetimedb::table(
     name = "messages",
     accessor = messages,
-    index(accessor = by_sender, btree(columns = [recipient_did, sender_did, created_at]))
+    index(accessor = by_sender, btree(columns = [recipient_did, sender_did, created_at])),
+    index(accessor = by_accepted, btree(columns = [created_at]))
 )]
 pub struct Message {
     #[primary_key]
@@ -162,7 +163,8 @@ pub struct RouterNode {
 #[spacetimedb::table(
     name = "agent_inbox",
     accessor = agent_inbox,
-    index(accessor = in_order, btree(columns = [recipient_did, created_at, message_id]))
+    index(accessor = in_order, btree(columns = [recipient_did, created_at, message_id])),
+    index(accessor = by_time, btree(columns = [created_at]))
 )]
 pub struct AgentInboxEntry {
     #[primary_key]
@@ -725,6 +727,72 @@ pub fn repair_delivered_acks(ctx: &ReducerContext) -> Result<(), String> {
     Ok(())
 }
 
+/// At most this many messages, and as many inbox entries without one, go per
+/// `delete_old_messages` run, so one transaction stays small. Each router runs
+/// it every five minutes, so a backlog after missed runs goes within hours.
+const OLD_MESSAGES_PER_RUN: usize = 500;
+/// At most this many rows are read per index and run to find those. A row that
+/// is old but not due yet (delivered later than accepted, or still pending) is
+/// passed over, so it cannot hold back the ones behind it.
+const OLD_ROWS_READ_PER_RUN: usize = 10 * OLD_MESSAGES_PER_RUN;
+
+/// A message's text goes `keep_ms` after its delivery, or after the router
+/// accepted it when it was never delivered. `due` includes the last moment.
+fn due(accepted_at: u64, delivered_at: Option<u64>, keep_ms: u64, now: u64) -> bool {
+    delivered_at.unwrap_or(accepted_at).max(accepted_at).checked_add(keep_ms).map_or(false, |at| at <= now)
+}
+
+/// Delete messages, with their inbox entry (read or not) and thread link,
+/// `keep_ms` after delivery (see `due`); the router passes its one retention
+/// constant. The ack stays with its status, so `/v1/status` still answers and
+/// `submit_message` still refuses the message_id; `sender_usage` stays, so a
+/// month's count does not change. Rate-limit windows are never longer than
+/// `keep_ms` (the router refuses longer ones), so `count_sent` loses nothing.
+///
+/// Walks the oldest rows through the time indexes, deleting at most
+/// `OLD_MESSAGES_PER_RUN` and reading at most `OLD_ROWS_READ_PER_RUN` of each,
+/// never the whole table.
+#[spacetimedb::reducer]
+pub fn delete_old_messages(ctx: &ReducerContext, keep_ms: u64) -> Result<(), String> {
+    require_router(ctx)?;
+    let ts = now_ms(ctx);
+    // Nothing accepted after this can be due: delivery never comes before acceptance.
+    let Some(cutoff) = ts.checked_sub(keep_ms) else { return Ok(()) };
+
+    let old: Vec<Message> = ctx.db.messages().by_accepted().filter(0..=cutoff)
+        .take(OLD_ROWS_READ_PER_RUN)
+        .filter(|m| {
+            // A pending one stays (see `delete_one`); `expire_messages` ends it first.
+            let ack = ctx.db.acks().message_id().find(&m.message_id);
+            ack.as_ref().map_or(true, |a| a.status != "pending")
+                && due(m.created_at, ack.and_then(|a| a.delivered_at), keep_ms, ts)
+        })
+        .take(OLD_MESSAGES_PER_RUN)
+        .collect();
+    let mut deleted = 0u32;
+    for m in old {
+        if delete_one(ctx, &m.recipient_did, &m.message_id) {
+            deleted += 1;
+        }
+    }
+
+    // An inbox entry the router wrote without a message row: by its own time.
+    let entries: Vec<AgentInboxEntry> = ctx.db.agent_inbox().by_time().filter(0..=cutoff)
+        .take(OLD_ROWS_READ_PER_RUN)
+        .filter(|e| ctx.db.messages().message_id().find(&e.message_id).is_none())
+        .take(OLD_MESSAGES_PER_RUN)
+        .collect();
+    let mut orphans = 0u32;
+    for e in entries {
+        if delete_one(ctx, &e.recipient_did, &e.message_id) {
+            orphans += 1;
+        }
+    }
+
+    log::info!("delete_old_messages: {} messages and {} inbox entries without one deleted", deleted, orphans);
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // Procedures
 //
@@ -993,6 +1061,29 @@ mod tests {
         assert!(!newer_than_deletion(deleted(), 99));
         assert!(!newer_than_deletion(deleted(), 100));
         assert!(newer_than_deletion(deleted(), 101));
+    }
+
+    const DAY: u64 = 86_400_000;
+    const KEEP: u64 = 90 * DAY;
+
+    #[test]
+    fn a_message_goes_90_days_after_delivery() {
+        let accepted = 1_000 * DAY;
+        let delivered = Some(accepted + 5_000);
+        assert!(!due(accepted, delivered, KEEP, accepted + 89 * DAY), "89 days stays");
+        assert!(!due(accepted, delivered, KEEP, accepted + KEEP), "90 days after acceptance, not yet after delivery");
+        assert!(due(accepted, delivered, KEEP, accepted + 5_000 + KEEP), "90 days after delivery goes");
+    }
+
+    #[test]
+    fn a_message_never_delivered_goes_90_days_after_acceptance() {
+        let accepted = 1_000 * DAY;
+        assert!(!due(accepted, None, KEEP, accepted + 89 * DAY));
+        assert!(!due(accepted, None, KEEP, accepted + KEEP - 1));
+        assert!(due(accepted, None, KEEP, accepted + KEEP));
+        // A delivery time before acceptance cannot make it go sooner.
+        assert!(!due(accepted, Some(0), KEEP, accepted + 89 * DAY));
+        assert!(!due(u64::MAX - 1, None, KEEP, u64::MAX), "no overflow");
     }
 
     #[test]

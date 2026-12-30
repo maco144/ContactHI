@@ -367,6 +367,12 @@ What stays, and why:
 
 A deleted message no longer counts toward the sender's rate limit for this recipient.
 
+### Messages are kept 90 days
+
+A message is deleted 90 days after it was delivered, or 90 days after the router accepted it when it was never delivered: its inbox entry with the text (read or not), the router's record of it and its thread link. Its row in `acks` stays with the status it had, so `/v1/status` still answers and a repeated `message_id` is still `DUPLICATE_MESSAGE`; `sender_usage` stays, so a month's count does not change. The 90 days are `MESSAGE_KEEP_SECONDS` in `services/spacetime.ts`. A rate-limit window may not be longer (`period_seconds` at most 7776000): a longer one would count deleted messages, so a record with one is refused (400 `PREFERENCES_INVALID` when registering; a stored one refuses every sender until the recipient signs a new record).
+
+Each router's regular sweep (every 5 minutes) calls `delete_old_messages`, which takes the oldest messages through an index on their acceptance time, deletes at most 500 per run, and as many inbox entries that have no message row. It reads at most 5000 rows of each index per run and passes over rows not due yet (delivered later than accepted, or still pending), so those do not hold back the ones behind them. It never reads the whole table, and after missed runs it catches up 500 per run.
+
 ---
 
 ### GET /v1/ready
@@ -489,5 +495,15 @@ The way back is the old router on the new module: it works as before, and the mo
 3. `POST /v1/inbox/delete` and `POST /v1/recipient/delete` answer 503 until step 1 is done.
 
 The way back is the old router on the new module: it works as before, but its `expire_messages` call runs the new module, so delivered acks stay delivered. The repaired rows stay repaired. The old module cannot be published over the new one (removing a table is not a migration `spacetime publish` makes); never pass `--delete-data`.
+
+**Deploying the module with the 90-day deletion.** Module first, then the router:
+
+1. Before, count what the first runs will delete, as the owner. `CUTOFF` is now minus 90 days in Unix milliseconds, `$(( $(date +%s%3N) - 7776000000 ))`:
+   `spacetime sql --server local contacthi "SELECT COUNT(*) AS n FROM messages WHERE created_at <= CUTOFF"` is at most the messages that go (one delivered later than 90 days ago stays), and
+   `spacetime sql --server local contacthi "SELECT COUNT(*) AS n FROM agent_inbox WHERE created_at <= CUTOFF"` the inbox entries to look at. A record whose window is too long would refuse every sender after step 2; to find them, `spacetime sql --server local contacthi "SELECT recipient_did, record_json FROM preferences"` and look for a `period_seconds` over 7776000.
+2. Publish the new module over the old one, as in step 1 above, **without `--delete-data`**. It adds an index on `messages.created_at` and one on `agent_inbox.created_at`, in place; every row stays, and nothing is deleted until a router calls `delete_old_messages`.
+3. Then deploy the router. Its first sweep, at most 5 minutes after startup, deletes up to 500 messages per run.
+
+The way back is the old router on the new module: it never calls `delete_old_messages`, so nothing more is deleted. What was deleted stays deleted; never pass `--delete-data`.
 
 The module accepts calls only from identities in `authorized_routers`. The `acks` and `router_nodes` tables are public, so any client can subscribe to delivery status or discover peers over WebSocket. `messages`, `message_threads`, `agent_inbox`, `used_requests`, `preferences`, `preference_cache`, `deleted_recipients`, `sender_usage` and `sender_plans` are private and readable only by the database owner.
