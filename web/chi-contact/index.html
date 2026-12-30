@@ -145,11 +145,11 @@
   <div class="timeline">
     <div class="timeline-item bad">
       <div class="tl-label">TODAY</div>
-      <div class="tl-text">An AI agent wants to notify you. Its operator picks a Twilio number and your phone rings. <strong>You never consented.</strong></div>
+      <div class="tl-text">An AI agent wants to notify you. Its operator picks the channel and your phone rings. <strong>You never consented.</strong></div>
     </div>
     <div class="timeline-item bad">
-      <div class="tl-label">Q1 2026</div>
-      <div class="tl-text">Twilio launches "Agent-to-Human" — <strong>opt-out</strong>. The operator still sets the rules. The human still tries to block after the fact.</div>
+      <div class="tl-label">FEB 2026</div>
+      <div class="tl-text">Twilio publishes A2H, an open protocol for agents to reach the human who delegated to them. <strong>The agent picks the channel</strong>; permissions are left to each gateway operator.</div>
     </div>
     <div class="timeline-item good">
       <div class="tl-label">CHI/1.0</div>
@@ -202,20 +202,16 @@
   <h2>// vs. THE ALTERNATIVES</h2>
   <div class="compare">
     <div class="compare-col bad">
-      <div class="compare-header">✗ TWILIO A2H / EXISTING PLATFORMS</div>
-      <div class="compare-item">Operator-controlled, opt-out</div>
-      <div class="compare-item">No preferences signed by the recipient</div>
-      <div class="compare-item">No audit trail for compliance</div>
-      <div class="compare-item">Single company controls the rules</div>
-      <div class="compare-item">Defaults to maximum reach</div>
+      <div class="compare-header">✗ TWILIO A2H 1.0</div>
+      <div class="compare-item">The agent picks the channel</div>
+      <div class="compare-item">Permission model left to each gateway operator</div>
+      <div class="compare-item">Agent registration, which records your consent, not required</div>
     </div>
     <div class="compare-col good">
       <div class="compare-header">✓ CONTACTHI / CHI/1.0</div>
-      <div class="compare-item">Human-controlled, opt-in</div>
-      <div class="compare-item">Preferences signed by you, enforced by the router</div>
-      <div class="compare-item">Delivery status for every accepted message</div>
-      <div class="compare-item">Open protocol — no company controls it</div>
-      <div class="compare-item">Default policy: BLOCK</div>
+      <div class="compare-item">You pick who may reach you, and how</div>
+      <div class="compare-item">Rules signed by you, checked by the router before every delivery</div>
+      <div class="compare-item">No signed record from you: blocked</div>
     </div>
   </div>
 </div>
