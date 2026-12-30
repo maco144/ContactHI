@@ -58,7 +58,7 @@ if [ -z "$CHI_RECIPIENT" ]; then
   refused=$(curl -s -m 15 -X POST "$CHI_URL/v1/check-permission" -H 'content-type: application/json' \
     -d "$(jq -nc --arg from "$(key_did "$key")" --arg to "$CHI_RECIPIENT" \
       '{sender_did: $from, sender_type: "AA", recipient_did: $to, intent: "inform.diagnostic"}')")
-  if [ "$(jq -r .reason <<<"$refused" 2>/dev/null)" = RECIPIENT_NOT_FOUND ]; then ok "a recipient without preferences is refused"
+  if [ "$(jq -r .reason <<<"$refused" 2>/dev/null)" = PERMISSION_DENIED ]; then ok "a recipient without preferences is refused"
   else fail "a recipient without preferences is not refused: $refused"; fi
   put=$(curl -s -m 15 -X POST "$CHI_URL/v1/preferences" -H 'content-type: application/json' -d "$record")
   if jq -e .recipient_did <<<"$put" >/dev/null 2>&1; then ok "signed preferences are stored"

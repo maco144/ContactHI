@@ -274,13 +274,12 @@ describe('ChiClient.checkPermission()', () => {
   const ALLOWED: PermissionResult = {
     allowed: true,
     allowed_channels: ['email', 'push'],
-    rate_limit_remaining: 50,
   }
 
   const DENIED: PermissionResult = {
     allowed: false,
     allowed_channels: [],
-    reason: 'Blocked by recipient rule',
+    reason: 'PERMISSION_DENIED',
   }
 
   it('delegates to preferences.checkPermission and returns result', async () => {
@@ -306,7 +305,7 @@ describe('ChiClient.checkPermission()', () => {
     })
 
     expect(result.allowed).toBe(false)
-    expect(result.reason).toBe('Blocked by recipient rule')
+    expect(result.reason).toBe('PERMISSION_DENIED')
   })
 
   it('sends the correct sender_did and sender_type to the router', async () => {

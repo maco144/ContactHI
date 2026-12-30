@@ -259,6 +259,6 @@ test('recipient_did over 256 characters: 400 on send and check-permission', asyn
   }
   // The longest DID gets past this check, to the consent decision.
   const longest = await to(256);
-  assert.equal((await post('/v1/check-permission', longest)).body.reason, 'RECIPIENT_NOT_FOUND');
+  assert.equal((await post('/v1/check-permission', longest)).body.reason, 'PERMISSION_DENIED');
   assert.equal((await post('/v1/send', longest)).status, 403);
 });

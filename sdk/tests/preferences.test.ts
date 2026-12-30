@@ -101,7 +101,7 @@ describe('PreferencesManager.set()', () => {
 })
 
 describe('PreferencesManager.checkPermission()', () => {
-  const RESULT = { allowed: true, allowed_channels: ['agent-inbox'], rate_limit: 3, rate_limit_remaining: 2 }
+  const RESULT = { allowed: true, allowed_channels: ['agent-inbox'] }
 
   it('asks the router', async () => {
     answer(200, RESULT)

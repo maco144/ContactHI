@@ -89,9 +89,12 @@ async function ask(recipient_did: string, changes: { sender_type?: string; inten
   return { check, send: await send(question), calls: db.calls };
 }
 
+/** What /v1/check-permission answers for every refusal: it is unsigned, so it says no more. */
+const REFUSED = { allowed: false, allowed_channels: [], reason: 'PERMISSION_DENIED' };
+
 async function assertRefused(reason: string, ...question: Parameters<typeof ask>): Promise<void> {
   const { check, send } = await ask(...question);
-  assert.deepEqual([check.status, check.body.allowed, check.body.reason], [200, false, reason]);
+  assert.deepEqual([check.status, check.body], [200, REFUSED]);
   assert.deepEqual([send.status, send.body.error, send.body.reason], [403, 'PERMISSION_DENIED', reason]);
   assert.equal(db.messages.size, 0, 'nothing stored');
 }
@@ -169,6 +172,40 @@ test('signed registration: an allowed sender gets 202, others 403', async () => 
   await assertRefused('SENDER_GLOBALLY_BLOCKED', reader);
 });
 
+test('check-permission tells nobody why a sender is refused, signed or not', async () => {
+  const own = await startRouter(); // many requests: not on the shared router's per-IP limit
+  const register = (prefs: Preferences) =>
+    new ChiClient({ router_url: own, private_key: READER_KEY }).preferences.set(prefs);
+  const question = { sender_did: sender, sender_type: 'AA', recipient_did: reader, intent: 'inform.test' };
+  // Signed by another key (the recipient's), or by the sender itself: neither changes the answer.
+  const askers = async () => [question, await signObject(question, READER_KEY), await signObject(question, KEY)];
+  const answers = async () => Promise.all((await askers()).map((q) => post(`${own}/v1/check-permission`, q)));
+  const refusedFor = async (why: string) => {
+    for (const answer of await answers()) assert.deepEqual([answer.status, answer.body], [200, REFUSED], why);
+  };
+
+  await refusedFor('unknown recipient');
+  await register({ ...ALLOW_AA, rules: [{ ...ALLOW_AA.rules[0], rate_limit: { count: 5, period_seconds: 60 } }] });
+  for (const answer of await answers()) {
+    assert.deepEqual(answer.body, { allowed: true, allowed_channels: ['agent-inbox'] }, 'no rate_limit numbers');
+  }
+  await register({ ...ALLOW_AA, rules: [{ ...ALLOW_AA.rules[0], sender_type: 'LM' }] });
+  await refusedFor('no rule matches');
+  await register({ ...ALLOW_AA, default_policy: 'allow', blocklist: [sender] });
+  await refusedFor('blocklisted');
+  await register({ ...ALLOW_AA, rules: [{ ...ALLOW_AA.rules[0], blocklist: [sender] }] });
+  await refusedFor('blocklisted by the rule');
+  const hour = new Date().getUTCHours(); // a window that starts in two hours and lasts one
+  await register({ ...ALLOW_AA, rules: [{ ...ALLOW_AA.rules[0], time_window: {
+    start_hour: (hour + 2) % 24, start_minute: 0, end_hour: (hour + 3) % 24, end_minute: 0 } }] });
+  await refusedFor('outside the time window');
+  await register(allowPerWindow(1));
+  const sent = await new ChiClient({ router_url: own, private_key: KEY, sender_did: sender, sender_type: 'AA' })
+    .send({ to: reader, intent: 'inform.test', content: 'hi', ttl: 300 });
+  assert.ok(sent.message_id);
+  await refusedFor('rate limit used up');
+});
+
 test('a stored record that the recipient did not sign like this: 403', async () => {
   const record = await signPreferences(ALLOW_AA, READER_KEY);
   const theirs = await signPreferences(ALLOW_AA, KEY);
@@ -193,18 +230,18 @@ test('every spelling of one recipient shares one limit and one inbox', async () 
   const spellings = [reader, `did:cosmos:hub:${key}`, `${reader}#AA`];
   for (const [used, recipient] of spellings.entries()) {
     const { check, send } = await ask(recipient);
-    assert.deepEqual([check.body.allowed, check.body.rate_limit_remaining], [true, 3 - used], recipient);
+    assert.deepEqual(check.body, { allowed: true, allowed_channels: ['agent-inbox'] }, recipient);
     assert.equal(send.status, 202, recipient);
   }
   for (const recipient of [...spellings, `did:cosmos:other-1:${key}#US`]) {
     const { check, send, calls } = await ask(recipient);
-    assert.deepEqual([check.body.allowed, check.body.reason], [false, 'RATE_LIMIT_EXCEEDED'], recipient);
+    assert.deepEqual(check.body, REFUSED, recipient);
     assert.deepEqual([send.status, send.body.error], [429, 'RATE_LIMIT_EXCEEDED'], recipient);
     assert.deepEqual(calls, ['get_preferences', 'submit_message_within_limit'], 'not delivered');
   }
   const bare = await post(`${url}/v1/check-permission`,
     { sender_did: sender, sender_type: 'AA', recipient_did: key, intent: 'inform.test' });
-  assert.equal(bare.body.reason, 'RATE_LIMIT_EXCEEDED');
+  assert.deepEqual(bare.body, REFUSED);
   assert.deepEqual([...db.messages.values()].map((m) => m[3]), [reader, reader, reader]);
   assert.deepEqual(db.inbox.map((entry) => entry[1]), [reader, reader, reader]);
 });
@@ -384,7 +421,7 @@ test('allowances on: delivered messages count per sender and plan, recipients ar
   assert.equal((await sendVia('once')).status, 409);
   assert.equal(db.delivered.get(sender), 1);
   const first = await checkVia();
-  assert.deepEqual(first.body, { allowed: true, allowed_channels: ['agent-inbox'], reason: first.body.reason },
+  assert.deepEqual(first.body, { allowed: true, allowed_channels: ['agent-inbox'] },
     'check-permission is not signed: it tells nobody the numbers');
   const mine = await post(`${billed}/v1/allowance`, await allowanceRequest(billed));
   assert.equal(mine.status, 200);
@@ -402,7 +439,7 @@ test('allowances on: delivered messages count per sender and plan, recipients ar
   db.broken = {};
   db.messages.clear();
   const check = await checkVia();
-  assert.deepEqual(check.body, { allowed: false, allowed_channels: [], reason: 'ALLOWANCE_EXCEEDED' });
+  assert.deepEqual(check.body, REFUSED);
   const refused = await sendVia();
   assert.deepEqual([refused.status, refused.body.error, refused.body.allowance], [429, 'ALLOWANCE_EXCEEDED', 1_000]);
   assert.equal(refused.headers.get('retry-after'), String(refused.body.retry_after));

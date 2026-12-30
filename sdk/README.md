@@ -123,7 +123,7 @@ const result = await client.checkPermission({
 })
 
 if (!result.allowed) {
-  console.log(result.reason)  // e.g. "RATE_LIMIT_EXCEEDED"
+  console.log(result.reason)  // always "PERMISSION_DENIED": the router does not say why
 }
 ```
 
@@ -133,9 +133,7 @@ if (!result.allowed) {
 interface PermissionResult {
   allowed:               boolean
   allowed_channels:      Channel[]   // which channels are permitted
-  reason?:               string      // present when denied
-  rate_limit?:           number      // messages per window, when limited
-  rate_limit_remaining?: number      // sends left in current window
+  reason?:               'PERMISSION_DENIED'  // on every refusal, whatever the cause
 }
 ```
 

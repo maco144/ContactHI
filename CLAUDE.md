@@ -175,7 +175,7 @@ month (`month_of()` in `lib.rs`). Failed, refused and repeated messages do not c
 never do. A sender's plan is a row in `sender_plans` that only the owner writes (SQL); no row is
 `free`, an unknown plan too. Allowances per plan sit in `PLANS`, placeholders. Only with
 `SENDER_ALLOWANCES=on` do `/v1/send` (429 `ALLOWANCE_EXCEEDED`) and `/v1/check-permission`
-(`reason: 'ALLOWANCE_EXCEEDED'`, no numbers: it is unsigned) refuse, and the sender reads its own
+(`allowed: false` like any refusal, no numbers: it is unsigned) refuse, and the sender reads its own
 numbers at `POST /v1/allowance` (signed, `routes/allowance.ts`; the route exists only then); off,
 `sender_month` is never called. Keep it off until the free allowance is tied to an account: a new key
 is free. A delivery whose `update_ack` fails is not counted and is logged as `UNCOUNTED_DELIVERY`.
@@ -206,10 +206,10 @@ Router tries channels in the order declared in the recipient's preference rules.
 | `GET` | `/` | Root info page |
 
 `/v1/check-permission` takes `{sender_did, sender_type, recipient_did, intent}` and
-answers `{allowed, allowed_channels, reason, rate_limit?, rate_limit_remaining?}`. A
-sender at its ceiling comes back `allowed: false` with `reason:
-'RATE_LIMIT_EXCEEDED'` — saying otherwise here only to refuse at `/v1/send` is the
-worse answer.
+answers `{allowed, allowed_channels}`, plus `reason: 'PERMISSION_DENIED'` on every refusal.
+It is unsigned, so it never says why or gives numbers: no record, blocklist, rule, time window,
+rate limit and allowance all read the same. A sender at its ceiling comes back `allowed: false`
+— saying otherwise here only to refuse at `/v1/send` is the worse answer.
 
 `/v1/inbox/*` (`routes/inbox.ts`) takes requests signed by the key in `recipient_did`, with an
 `action`, the `router` it is meant for (`NODE_ENDPOINT_URL`) and a `created_at` within 5 minutes. Each works once: the module keeps used signatures
