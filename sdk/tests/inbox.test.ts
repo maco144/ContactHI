@@ -107,6 +107,39 @@ describe('InboxManager.markRead()', () => {
   })
 })
 
+describe('InboxManager.delete() and deleteEverything()', () => {
+  const inbox = new InboxManager({ router_url: ROUTER_URL, private_key: KEY, sender_did: DID })
+
+  it('POSTs a signed inbox.delete for the message', async () => {
+    answer(200, { message_id: 'm1', deleted: true })
+    await inbox.delete('m1')
+    expect(mockFetch).toHaveBeenCalledWith(`${ROUTER_URL}/v1/inbox/delete`, expect.anything())
+    const request = sent()
+    expect([request.action, request.router, request.recipient_did, request.message_id])
+      .toEqual(['inbox.delete', ROUTER_URL, DID, 'm1'])
+    expect(signedByKey(request)).toBe(true)
+  })
+
+  it('needs a message_id, and throws RouterError 404 for one that is not yours', async () => {
+    await expect(inbox.delete('')).rejects.toThrow(ChiError)
+    expect(mockFetch).not.toHaveBeenCalled()
+    answer(404, { error: 'MESSAGE_NOT_FOUND' })
+    await expect(inbox.delete('theirs')).rejects.toMatchObject({ statusCode: 404 })
+  })
+
+  it('POSTs a signed recipient.delete with nothing else, and returns the count', async () => {
+    answer(200, { recipient_did: DID, deleted: true, messages_deleted: 3 })
+    expect(await inbox.deleteEverything()).toEqual({ messages_deleted: 3 })
+    expect(mockFetch).toHaveBeenCalledWith(`${ROUTER_URL}/v1/recipient/delete`, expect.anything())
+    const request = sent()
+    expect(request).toEqual({
+      action: 'recipient.delete', router: ROUTER_URL, recipient_did: DID,
+      created_at: request.created_at, signature: request.signature,
+    })
+    expect(signedByKey(request)).toBe(true)
+  })
+})
+
 it('ChiClient has an inbox for its own key', async () => {
   const client = new ChiClient({ router_url: ROUTER_URL, sender_did: DID, private_key: KEY })
   answer(200, PAGE)

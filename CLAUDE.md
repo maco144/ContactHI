@@ -133,15 +133,18 @@ npm test               # jest
 - Every reducer and procedure accepts only identities listed in `authorized_routers`; the
   router sends its token (`SPACETIMEDB_TOKEN`) on every request
 - `acks` and `router_nodes` are public (delivery tracking, peer discovery). `messages`,
-  `message_threads`, `agent_inbox`, `used_requests`, `preferences`, `preference_cache`, `authorized_routers`,
-  `sender_usage` and `sender_plans` are private:
+  `message_threads`, `agent_inbox`, `used_requests`, `preferences`, `preference_cache`, `deleted_recipients`,
+  `authorized_routers`, `sender_usage` and `sender_plans` are private:
   over SQL only the database owner can read them
 - The owner adds and removes routers with `spacetime sql` — steps in
   `router/router-node/README.md`. There is no reducer for it: a module cannot look up its
   owner, and `init` does not run when an existing database is updated
 - Nodes heartbeat every 60s; stale after 5min
 - Tables: `messages`, `message_threads`, `acks`, `preferences`, `preference_cache` (not used), `router_nodes`, `agent_inbox`,
-  `used_requests`, `authorized_routers`, `sender_usage`, `sender_plans`
+  `used_requests`, `authorized_routers`, `sender_usage`, `sender_plans`, `deleted_recipients`
+- `expire_messages` turns only `pending` acks into `expired` (spec §7.4), found through the `acks.status`
+  index; a delivered message stays delivered. At startup the router calls `repair_delivered_acks` once,
+  which puts back acks an older sweep turned from `delivered` into `expired` (those with a `delivered_at`)
 
 **Engine and ABI (learned the hard way, 2026-09-01):**
 - `Cargo.toml` pins `spacetimedb = "=2.0.4"` to match the engine byte for byte. `"2.0"`
@@ -201,6 +204,8 @@ Router tries channels in the order declared in the recipient's preference rules.
 | `GET` | `/v1/status/:message_id` | Poll delivery status |
 | `POST` | `/v1/inbox/list` | A recipient lists its own agent inbox (signed) |
 | `POST` | `/v1/inbox/read` | A recipient marks one message read (signed) |
+| `POST` | `/v1/inbox/delete` | A recipient deletes one message to it (signed) |
+| `POST` | `/v1/recipient/delete` | A recipient deletes its record and every message to it (signed) |
 | `POST` | `/v1/allowance` | A sender reads its own plan allowance (signed; only with `SENDER_ALLOWANCES=on`) |
 | `GET` | `/v1/health` | Node health + capabilities |
 | `GET` | `/v1/ready` | 200 only if this router can use SpacetimeDB now, else 503 |
@@ -219,7 +224,11 @@ limit and, when on, reads the allowance, so timing does not tell them apart. A s
 `/v1/inbox/*` (`routes/inbox.ts`) takes requests signed by the key in `recipient_did`, with an
 `action`, the `router` it is meant for (`NODE_ENDPOINT_URL`) and a `created_at` within 5 minutes. Each works once: the module keeps used signatures
 in `used_requests`, because routers are stateless. Only `did:chi:<public key>` recipients can
-read; an old `did:chi:cosmos1…` recipient holds no Ed25519 key.
+read; an old `did:chi:cosmos1…` recipient holds no Ed25519 key. `/v1/inbox/delete` and `/v1/recipient/delete`
+(`routes/recipient.ts`) are signed the same way. After `recipient.delete` the address refuses like one that never
+registered, and `deleted_recipients` keeps its DID and time so `put_preferences` refuses any record not newer.
+Acks, `sender_usage` and messages the DID sent to others stay (README "POST /v1/inbox/delete"). Nothing is deleted
+by itself after a time.
 
 Every answer carries HSTS, `nosniff` and a `default-src 'none'` CSP, and no `X-Powered-By`
 (`middleware/securityHeaders.ts`, installed first). `/` (`routes/root.ts`, its style allowed by hash) and
@@ -361,7 +370,8 @@ The form on chi.contact posts to `/api/contact`, which the web server passes to 
 
 ## Testing Philosophy
 
-- SDK tests live in `sdk/tests/` and use Jest + ts-jest (118 tests)
+- SDK tests live in `sdk/tests/` and use Jest + ts-jest (115 tests)
+- Module unit tests: `cargo test` in `router/spacetimedb-module` (5 tests: expiry, repair, deletion, month)
 - Contract tests live in `contracts/src/tests.rs`, run with `cargo test` (31 tests)
 - ⚠️ **`cargo test` on zero tests prints `test result: ok`.** The contract had no
   tests at all until 2026-09-02 and reported success the whole time. Check the
@@ -373,7 +383,7 @@ The form on chi.contact posts to `/api/contact`, which the web server passes to 
 - `scripts/test-spacetime.sh` runs the module and the router against a throwaway local
   engine: caller checks on every reducer and procedure, table access, send → status → inbox. Run it when you
   change either side; a new reducer or procedure must be added to its `CALLS` or `PROCEDURES` list or it fails
-- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 117 tests; `tsconfig.test.json` type-checks `src/` and `tests/` first):
+- Router tests live in `router/router-node/tests/` (`npm test`, node:test, 121 tests; `tsconfig.test.json` type-checks `src/` and `tests/` first):
   `consent.test.ts` runs a real router process against a fake SpacetimeDB (`fakeSpacetime.ts`);
   `preferences.test.ts` checks registration and the meaning of every rule;
   `send.test.ts` checks sender signatures on `/v1/send` with envelopes from the SDK;
