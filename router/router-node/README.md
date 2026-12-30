@@ -371,7 +371,7 @@ A deleted message no longer counts toward the sender's rate limit for this recip
 
 A message is deleted 90 days after it was delivered, or 90 days after the router accepted it when it was never delivered: its inbox entry with the text (read or not), the router's record of it and its thread link. Its row in `acks` stays with the status it had, so `/v1/status` still answers and a repeated `message_id` is still `DUPLICATE_MESSAGE`; `sender_usage` stays, so a month's count does not change. The 90 days are `MESSAGE_KEEP_SECONDS` in `services/spacetime.ts`. A rate-limit window may not be longer (`period_seconds` at most 7776000): a longer one would count deleted messages, so a record with one is refused (400 `PREFERENCES_INVALID` when registering; a stored one refuses every sender until the recipient signs a new record).
 
-Each router's regular sweep (every 5 minutes) calls `delete_old_messages`, which takes the oldest messages through an index on their acceptance time, at most 500 per run, and as many inbox entries that have no message row. It never reads the whole table, and after missed runs it catches up 500 per run.
+Each router's regular sweep (every 5 minutes) calls `delete_old_messages`, which takes the oldest messages through an index on their acceptance time, deletes at most 500 per run, and as many inbox entries that have no message row. It reads at most 5000 rows of each index per run and passes over rows not due yet (delivered later than accepted, or still pending), so those do not hold back the ones behind them. It never reads the whole table, and after missed runs it catches up 500 per run.
 
 ---
 
