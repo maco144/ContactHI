@@ -387,7 +387,7 @@ const ROUTER_DID = 'did:chi:<router receipt key>' // from /v1/health, at a time 
 const envelope = await verifyWebhook(req.body, { recipient_did: MY_DID, router_did: ROUTER_DID })
 ```
 
-Only do this with a router that issues receipts: from one without a receipt key, every delivery would be refused. The receipt shows what the router decided, not that you consented.
+`router_did` can also be a list, for several routers or a router's earlier keys (`registry.receipt_retired_dids`). Only do this with routers that issue receipts: from one without a receipt key, every delivery would be refused. A message the router let through still comes with its receipt when reposted, so keep dropping repeated `message_id`s. The receipt shows what the router decided, not that you consented.
 
 ---
 

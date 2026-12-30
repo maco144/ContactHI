@@ -104,7 +104,7 @@ npm test               # jest
   `verifyWebhook` (signature, recipient, age); there is no shared secret (spec §8.7)
 - With `ROUTER_RECEIPT_KEY` the webhook body also carries `receipt` (channel `webhook`, made before the POST;
   `/v1/send` answers with the same one). `verifyWebhook` with `router_did` refuses a body without a valid one,
-  so a sender cannot post to the URL past the router
+  (one DID or a list), so a sender can only post what the router let through
 
 ### Delivery receipts (services/receipt.ts, sdk/src/receipt.ts)
 - A delivered `/v1/send` answer carries a `receipt` signed with `ROUTER_RECEIPT_KEY`: envelope hash,

@@ -115,6 +115,11 @@ describe('verifyWebhook', () => {
       expect(await verifyWebhook(JSON.stringify({ ...body, receipt }), { recipient_did, router_did })).toEqual(envelope)
       // Without router_did the receipt is not looked at.
       expect(await verifyWebhook({ ...body, receipt: 'junk' }, { recipient_did })).toEqual(envelope)
+      // One of several trusted routers, e.g. a retired key.
+      const other_did = await didFromPrivateKey(OTHER_KEY)
+      expect(await verifyWebhook({ ...body, receipt }, { recipient_did, router_did: [other_did, router_did] })).toEqual(envelope)
+      expect(await verifyWebhook({ ...body, receipt }, { recipient_did, router_did: [other_did] })).toBeNull()
+      expect(await verifyWebhook({ ...body, receipt }, { recipient_did, router_did: [] })).toBeNull()
     })
 
     it('refuses a body without a receipt: a sender posting to the URL directly', async () => {

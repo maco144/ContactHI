@@ -6,8 +6,8 @@
  * it. Anyone who knows the URL can POST to it, so a receiver checks the
  * envelope with `verifyWebhook` and trusts only what it returns. A router with
  * a receipt key adds `receipt`, its delivery receipt (§7.8); with `router_did`
- * given, `verifyWebhook` requires it, so a sender cannot post to the URL past
- * the router.
+ * given, `verifyWebhook` requires it, so a sender cannot post a message to the
+ * URL that the router did not let through.
  */
 
 import { canonicalRecipient } from './did'
@@ -25,7 +25,7 @@ const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000
  * receiver should accept: not signed by the key in its `sender_did`, meant for
  * another recipient, older than `max_age_ms`, from the future, or past its TTL.
  * With `router_did`, also null unless the body carries a webhook delivery
- * receipt for this envelope signed by that router.
+ * receipt for this envelope signed by that router (or one of them).
  *
  * It does not remember messages. A body that passes can be posted again by
  * anyone who saw it, until it is too old; keep the `message_id`s you have
@@ -35,13 +35,14 @@ const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000
  * @param recipient_did - your own DID, `did:chi:<public key>`
  * @param max_age_ms    - oldest `created_at` to accept, default 10 minutes
  * @param router_did    - the router you trust, as its /v1/health shows in
- *                        `registry.receipt_did`; when given, a body without a
- *                        valid receipt from it is refused
+ *                        `registry.receipt_did`, or several (other routers,
+ *                        `registry.receipt_retired_dids`); when given, a body
+ *                        without a valid receipt from one of them is refused
  * @param now           - the current time in Unix ms, for tests
  */
 export async function verifyWebhook(
   body: unknown,
-  expected: { recipient_did: string; max_age_ms?: number; router_did?: string; now?: number }
+  expected: { recipient_did: string; max_age_ms?: number; router_did?: string | string[]; now?: number }
 ): Promise<ChiEnvelope | null> {
   let parsed = body
   if (typeof parsed === 'string') {
@@ -68,7 +69,9 @@ export async function verifyWebhook(
   if (expected.router_did !== undefined) {
     const receipt = (parsed as { receipt?: DeliveryReceipt }).receipt
     if (typeof receipt !== 'object' || receipt === null || receipt.channel !== 'webhook') return null
-    if (!(await verifyReceipt(receipt, { router_did: expected.router_did, envelope }))) return null
+    const trusted = ([] as string[]).concat(expected.router_did)
+    if (!trusted.includes(receipt.router_did)) return null
+    if (!(await verifyReceipt(receipt, { router_did: receipt.router_did, envelope }))) return null
   }
   return envelope
 }

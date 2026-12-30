@@ -905,7 +905,7 @@ A router with a receipt key (§7.8) adds `receipt`, signed before the POST, with
 
 4. `receipt` is signed by that DID, has `channel` `webhook`, and its `message_id`, `recipient_did` and `envelope_hash` are those of `envelope`.
 
-and refuse a body without one. Then a sender cannot reach the receiver past the router. `verifyWebhook` does check 4 when given `router_did`. Like any receipt, it shows what the router decided, not that the recipient consented. A router without a receipt key sends no `receipt`, so a receiver of such a router cannot do check 4.
+and refuse a body without one. Then a sender can only post a message the router let through, and a repeat of it is dropped by its `message_id`. The receipt is signed before the POST, so it says the router decided to deliver on this channel; if the receiver's answer is not a 2xx, the channel still counts as failed and the `/v1/send` answer carries the receipt of the channel that did deliver, if any. `verifyWebhook` does check 4 when given `router_did`, one DID or a list (other routers, `registry.receipt_retired_dids`). Like any receipt, it shows what the router decided, not that the recipient consented. A router without a receipt key sends no `receipt`, so a receiver of such a router cannot do check 4.
 
 - The URL MUST be `https://`. The router resolves the name once and refuses it if any address is not public (§11.5), connects to that checked address with TLS still checked against the name, and follows no redirect.
 - The router waits at most 10 seconds, DNS included, and does not read the answer's body. Only a 2xx counts as delivered; anything else is a failed channel and is not retried (Section 7.6).
