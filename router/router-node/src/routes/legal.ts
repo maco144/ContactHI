@@ -79,7 +79,7 @@ const PRIVACY = page('Privacy', 'PRIVACY', `
     <li><b>Used request signatures:</b> about one hour.</li>
     <li><b>Monthly counts per sender and deleted addresses:</b> they stay.</li>
     <li><b>Logs:</b> not kept for a set time. The router's logs are rotated by size, at most 3 files of 100 MB each, so older lines are dropped as new ones come in, and they are removed when the router's container is replaced. They hold no IP address of anyone who connects to the router.</li>
-    <li><b>Backups:</b> encrypted, and deleted after 30 days. A message is deleted after 90 days, so it is gone from every copy within about 120 days; a message deleted by hand is gone from every copy within 30 days. Backups made before 31 December 2026 are in an older archive that is kept without an end date.</li>
+    <li><b>Backups:</b> encrypted, and deleted after 30 days. A message is deleted after 90 days, so it is gone from every copy within about 120 days, except the older archive below; a message deleted by hand is gone from every copy within 30 days, except the older archive below. Backups made before 31 December 2026 are in an older archive that is kept without an end date.</li>
   </ul>
 
   <h2>How to delete it</h2>
