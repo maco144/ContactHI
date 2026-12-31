@@ -237,7 +237,7 @@
     store.drop(backedUpKey(me.did));
     location.reload();
   }
-  $('forget').onclick = () => forgetKey('Forget the key in this browser? Without a copy of it, this address and its messages are lost.');
+  $('forget').onclick = () => forgetKey('Forget the key in this browser? Without a copy of it, you can no longer read, change or delete this address\'s rules and messages: they stay on the router.');
   // Another tab made or forgot a key: show what this browser now holds.
   addEventListener('storage', (e) => { if (e.key === SEED && e.newValue !== (me && me.seed)) location.reload(); });
 

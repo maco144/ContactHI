@@ -622,6 +622,10 @@ test('/privacy and /terms answer 200 with the security headers, one style allowe
     // A draft or a point still open is never served.
     assert.doesNotMatch(page, /<mark|DRAFT|OPEN:/, path);
   }
+  // /me keeps the key in localStorage, and clearing it leaves the rules and messages.
+  const privacy = await (await fetch(`${url}/privacy`)).text();
+  assert.match(privacy, /<code>\/me<\/code> makes your private key in your browser and keeps it in that browser's <code>localStorage<\/code>/);
+  assert.match(privacy, /Clearing the browser's data deletes the key but not your rules or messages on the router/);
   const root = await (await fetch(`${url}/`)).text();
   assert.match(root, /href="\/privacy"/);
   assert.match(root, /href="\/terms"/);
