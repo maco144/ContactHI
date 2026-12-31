@@ -41,7 +41,7 @@ Optionally tag the commit: `git tag sdk-v0.1.0 && git push origin sdk-v0.1.0`.
 
 Only once `npm view @contacthi/sdk` answers. Until then both pages keep "build from source".
 
-**`sdk/README.md`**, under `## Quick Start`, replace
+**`sdk/README.md`**, under `## Installation`, replace
 
 ````markdown
 Not on npm yet: build it from source.
@@ -58,13 +58,15 @@ with
 ````markdown
 ```bash
 npm install @contacthi/sdk
+# or
+yarn add @contacthi/sdk
 ```
 ````
 
 **`web/chi-codes/index.html`**, in `#quickstart` under "Install the SDK", replace
 
 ```html
-  <p>It is not on npm yet, so build it from source (Node.js 20 or newer):</p>
+  <p>It is not on npm yet, so build it from source (Node.js 20.19 or newer on 20.x, or 22.12 or newer):</p>
   <pre><code>git clone https://github.com/maco144/ContactHI
 cd ContactHI/sdk &amp;&amp; npm install &amp;&amp; npm run build
 cd /path/to/your-project &amp;&amp; npm install /path/to/ContactHI/sdk</code></pre>
@@ -77,9 +79,9 @@ with
   <pre><code>npm install @contacthi/sdk</code></pre>
 ```
 
-The README's `## Installation` section already says `npm install @contacthi/sdk`; it is right
-from then on. The page goes live when the change is merged. The README on npmjs.com changes only with the
-next published version, so the first version shows "build from source" there; publish a patch
+The README's `## Quick Start` only points to `## Installation`, so it needs no change. The page
+goes live when the change is merged. The README on npmjs.com changes only with the next
+published version, so the first version shows "build from source" there; publish a patch
 version after the switch if that matters.
 
 ## Node versions
