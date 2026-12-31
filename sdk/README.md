@@ -8,13 +8,7 @@ ContactHI lets AI agents and humans send async messages to other humans, routing
 
 ## Quick Start
 
-Not on npm yet: build it from source.
-
-```bash
-git clone https://github.com/maco144/ContactHI
-cd ContactHI/sdk && npm install && npm run build
-cd /path/to/your-project && npm install /path/to/ContactHI/sdk
-```
+Install it first: see [Installation](#installation).
 
 ```typescript
 import { ChiClient, didFromPrivateKey } from '@contacthi/sdk'
@@ -50,10 +44,12 @@ if (perm.allowed) {
 
 ## Installation
 
+Not on npm yet: build it from source.
+
 ```bash
-npm install @contacthi/sdk
-# or
-yarn add @contacthi/sdk
+git clone https://github.com/maco144/ContactHI
+cd ContactHI/sdk && npm install && npm run build
+cd /path/to/your-project && npm install /path/to/ContactHI/sdk
 ```
 
 **Requirements**: Node.js 20.19 or newer on 20.x, or 22.12 or newer: the SDK is CommonJS and loads `@noble/ed25519`, an ES module, with `require`.
