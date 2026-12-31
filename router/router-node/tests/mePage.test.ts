@@ -96,7 +96,7 @@ async function addRule(p: Page, count: string) {
 test('a new person makes a key, backs it up, saves a rule, gets a test message and reads it, by keyboard', async () => {
   assert.ok(await visible(page, '#make-key'));
   assert.equal(await page.eval('document.documentElement.scrollWidth <= innerWidth'), true, 'no sideways scroll at 390 px');
-  assert.match(await text(page, '#key .warn'), /Clearing this browser's data deletes it.*shared or public computer/);
+  assert.match(await text(page, '#key .warn'), /Clearing this browser's data deletes only the key, not what the router keeps: your rules stay.*90 days after delivery.*use "4\. Delete everything" below first\. Do not make a key on a shared or public computer/);
   assert.equal(await page.eval(`document.querySelector('label[for=seed-in]').textContent`), 'Your private key, or your whole backup file');
 
   await page.press('#make-key');

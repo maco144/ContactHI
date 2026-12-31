@@ -90,6 +90,9 @@ const PRIVACY = page('Privacy', 'PRIVACY', `
     <li>A sender cannot delete a message it sent.</li>
   </ul>
 
+  <h2>In your browser</h2>
+  <p>The page at <code>/me</code> makes your private key in your browser and keeps it in that browser's <code>localStorage</code>, with a note of whether you said you backed it up. The key is not sent to the router: the page sends only what the key signs. Clearing the browser's data deletes the key but not your rules or messages on the router, and without the key you cannot delete them; delete your address first to remove them.</p>
+
   <h2>Your IP address</h2>
   <p>The router counts requests per IP address, at most 200 a minute, to slow down abuse. It holds that count only in memory and forgets it within minutes. It does not write the IP address you connect from to the database or to its logs. The web server in front of the router does not log IP addresses either: it deletes the client IP from its logs.</p>
 
