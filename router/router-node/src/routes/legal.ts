@@ -43,7 +43,7 @@ ${body}
 </html>`;
 }
 
-const PRIVACY = page('Privacy', 'PRIVACY · DRAFT', `
+const PRIVACY = page('Privacy', 'PRIVACY', `
   <h1>Privacy</h1>
   <p class="sub">What the router at chi.delivery keeps, why, who can read it, how long, and how to delete it.</p>
 
@@ -79,7 +79,7 @@ const PRIVACY = page('Privacy', 'PRIVACY · DRAFT', `
     <li><b>Used request signatures:</b> about one hour.</li>
     <li><b>Monthly counts per sender and deleted addresses:</b> they stay.</li>
     <li><b>Logs:</b> not kept for a set time. The router's logs are rotated by size, at most 3 files of 100 MB each, so older lines are dropped as new ones come in, and they are removed when the router's container is replaced. They hold no IP address of anyone who connects to the router.</li>
-    <li><b>Backups:</b> today the server's copies in another place are kept in a shared archive with no end date, so what you delete can stay in such a copy. A separate encrypted backup of this database is being set up. <mark>OPEN: how long backups are kept, once that backup is in place.</mark></li>
+    <li><b>Backups:</b> encrypted, and deleted after 30 days. A message is deleted after 90 days, so it is gone from every copy within about 120 days; a message deleted by hand is gone from every copy within 30 days. Backups made before 31 December 2026 are in an older archive that is kept without an end date.</li>
   </ul>
 
   <h2>How to delete it</h2>
