@@ -1134,7 +1134,7 @@ The reference implementations live in the ContactHI repository (`https://github.
 
 ### TypeScript SDK: `sdk/`
 
-Published as `@contacthi/sdk`.
+Its npm name will be `@contacthi/sdk`. It is not on npm yet: build it from source as the README's Quick start shows.
 
 - Envelope construction and signing
 - Router client (send, check permission, status, wait for an ack)
