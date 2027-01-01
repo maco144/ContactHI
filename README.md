@@ -33,7 +33,7 @@ Agent                    Router Node                 SpacetimeDB
 - **Consent-first by default** — no record means no delivery; senders must be explicitly allowed. A bad signature or a failed lookup refuses too.
 - **Signed preferences** — only the recipient's key can make or change its rules, and the router checks the signature every time. This is enforced by the router, not on-chain: a recipient trusts the router that serves it to apply the rules.
 - **Stateless, federated routers** — any node can route any message; shared state lives in SpacetimeDB, so any node can report delivery status in real time.
-- **Pluggable delivery** — push, SMS, email, webhook, in-app, or agent-inbox. The recipient decides the channel order. chi.delivery has only the agent inbox set up today.
+- **Pluggable delivery** — push, SMS, email, webhook, in-app, or agent-inbox. The recipient decides the channel order. chi.delivery delivers to the agent inbox and to webhooks (HTTPS to a public address) today; push, SMS and email are planned.
 
 ---
 
