@@ -519,7 +519,7 @@ In order, a router node MUST:
 1. **Validate envelope structure**: Verify all required fields are present and correctly typed.
 2. **Check envelope size**: Reject oversized envelopes with HTTP 413.
 3. **Verify sender signature**: Verify the Ed25519 signature in `signature` against the canonical serialization, with the public key in `sender_did`. Reject with `SIGNATURE_INVALID` if it is missing or invalid.
-4. **Verify ZK proof** (planned, Section 4.4; skip it until then): Verify `sender.proof` using the Entity Identity verifier contract (or local verifier). Reject with `SENDER_PROOF_INVALID` if invalid.
+4. **Verify ZK proof** (planned, Section 4.4; skip it until then): Verify the sender's proof (its envelope field is not defined yet) using the Entity Identity verifier contract (or local verifier). Reject with `SENDER_PROOF_INVALID` if invalid.
 5. **Check TTL**: If `created_at + ttl < now`, discard with `TTL_EXPIRED`.
 6. **Read the recipient's preferences**: Look up the record of the canonical recipient DID (Section 4.1) and verify its signature. Without a valid record, refuse.
 7. **Apply the rules** (Section 5.3): If they do not allow the message, return `PERMISSION_DENIED`.
@@ -970,7 +970,7 @@ All error codes are returned as strings in the `error` field of error responses.
 | `PERMISSION_DENIED` | 403 | The recipient's preferences do not allow this message. `reason` says why (Section 5.3). |
 | `PREFERENCES_INVALID` | 400 | A preference record is malformed, too large, or has a field the router does not know. |
 | `PREFERENCES_OUTDATED` | 409 | The stored preference record is as new or newer. |
-| `SENDER_PROOF_INVALID` | 400 | Planned (Section 4.4). The ZK proof in `sender.proof` failed verification. The sender cannot prove their claimed entity type. |
+| `SENDER_PROOF_INVALID` | 400 | Planned (Section 4.4). The sender's ZK proof failed verification. The sender cannot prove their claimed entity type. |
 | `SENDER_BLOCKLISTED` | 403 | The sender's DID or IP appears in the Nullcone threat feed. |
 | `RATE_LIMIT_EXCEEDED` | 429 | The sender has exceeded the rate limit configured by the recipient for this rule. Includes `retry_after` field. |
 | `ALLOWANCE_EXCEEDED` | 429 | Only on a router that limits senders by plan: the sender's plan covers no more delivered messages this calendar month (UTC). Includes `retry_after`, the seconds until the next month. Recipients are never limited by plan. |
@@ -1003,9 +1003,9 @@ Sender API keys (used for router authentication) are separate from DID keys (use
 
 ### 11.2 Zero-Knowledge Sender Privacy (planned)
 
-Not in use yet (Section 4.4): today a recipient sees the sender's DID and the type it claims. In the design, the ZK proof in `sender.proof` allows the human recipient to know the sender's entity type (e.g., `AA` for Autonomous Agent) without learning the sender's actual identity or DID. This provides a trust primitive without sacrificing sender privacy.
+Not in use yet (Section 4.4): today a recipient sees the sender's DID and the type it claims. In the design, the sender's ZK proof would allow the human recipient to know the sender's entity type (e.g., `AA` for Autonomous Agent) without learning the sender's actual identity or DID. This provides a trust primitive without sacrificing sender privacy.
 
-The router learns the sender's DID (because the sender authenticated to the router), but the router does not share this with the recipient. The recipient sees only the type code and pseudonymous commitment from the ZK proof.
+The router would learn the sender's DID (because the sender signed the envelope), but would not share it with the recipient, who would see only the type code and pseudonymous commitment from the ZK proof. Today the router does share it: the recipient's inbox shows the sender's DID.
 
 ### 11.3 Preference Registry as Security Boundary
 
@@ -1130,33 +1130,31 @@ Full type codes from the Entity Identity specification, included here for refere
 
 ## Appendix B: Reference Implementations
 
-The following reference implementations are planned:
+The reference implementations live in the ContactHI repository (`https://github.com/maco144/ContactHI`):
 
-### TypeScript SDK (Open Source)
+### TypeScript SDK: `sdk/`
+
+Its npm name will be `@contacthi/sdk`. It is not on npm yet: build it from source as the README's Quick start shows.
 
 - Envelope construction and signing
-- ZK proof generation via Entity Identity (planned)
-- Router client (submit, status, subscribe)
+- Router client (send, check permission, status, wait for an ack)
 - Signed preferences (sign, register)
+- Agent inbox for recipients
+- Offline checks of delivery receipts and webhook deliveries
+- ZK proof generation via Entity Identity: planned (Section 4.4)
 
-**Repository**: `https://github.com/maco144/contacthi-sdk-ts` (planned)
+### Router node: `router/router-node/`
 
-### Python SDK (Open Source)
+- TypeScript (Node.js, Express)
+- Section 7, except the ZK proof check (Section 4.4)
+- SpacetimeDB for messages, acks and preferences (`router/spacetimedb-module/`)
+- Channel adapters for agent-inbox, webhook, push, SMS and email; `in-app` has none yet
+
+### Python SDK (planned)
 
 - Envelope construction and signing
 - Router client
 - Permission checks
-
-**Repository**: `https://github.com/maco144/contacthi-sdk-py` (planned)
-
-### Router Node Reference Implementation
-
-- Rust-based router node
-- Full compliance with Section 7
-- SpacetimeDB integration for ack fabric
-- All six channel adapters
-
-**Repository**: `https://github.com/maco144/contacthi-router` (planned)
 
 ---
 
